@@ -1,0 +1,31 @@
+{
+  "name": "lichess-studio",
+  "version": "1.0.0",
+  "description": "",
+  "scripts": {
+    "dev": "extension dev",
+    "dev:opera": "extension dev --browser=opera",
+    "dev:firefox": "extension dev --browser=firefox",
+    "build": "extension build",
+    "preview": "extension preview",
+    "typecheck": "tsc -p tsconfig.json && tsc -p tsconfig.test.json",
+    "test": "node --test \"test/**/*.test.ts\"",
+    "check": "npm run typecheck && npm test",
+    "docs": "typedoc"
+  },
+  "private": true,
+  "devDependencies": {
+    "@rspack/binding-win32-x64-msvc": "^2.3.1",
+    "extension": "^4.1.39",
+    "typedoc": "^0.28.20"
+  },
+  "typedocOptions": {
+    "entryPoints": [
+      "./src/background/background.ts",
+      "./src/content/content.ts",
+      "./src/popup/popup.ts"
+    ],
+    "out": "docs",
+    "includeVersion": true
+  }
+}

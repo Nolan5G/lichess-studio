@@ -1,0 +1,281 @@
+//====================================================================================================
+//  Lichess Study - Edit Guard
+//====================================================================================================
+//
+//    This manages a rescue copy of a chapter when local edits are at risk of being lost after a disconnect.
+//
+//    Upon reconnection Lichess sets the local state (move tree / comments / etc.) to the server's last known state.
+//    As a consequence, any local edits made during the disconnection period are lost with no way to recover them.
+//
+//    When does the copy get saved?
+//      * tick():                Regular interval (~2 seconds) during the disconnection period.
+//      * capture(...force):     After receiving a server message to `reload`, and intended to occur prior to reload.
+//
+//    Saving a copy has minimal risk, so we don't particularly care about false alarms.
+//
+//    Rescue Record = PGN + Move Tree + List of "At-Risk" Edits
+//    Our policy is 1 record per chapter, overwritten as more edits arrive as "at-risk".
+//    Our disposal policy is after confirming local state matches the reloaded server state, or manually forced.
+//
+//    Nothing here sends anything to Lichess; it only saves locally.
+
+import type { IIndexedDB } from '../../browser/indexedDB.ts'
+import type { StudyEditJournal, StudyEditStatus } from './editJournal.ts'
+import type { IStudyChapterCurrent, IStudyCurrentChapterSnapshot, SnapshotProvider } from './webPageModels.ts'
+
+export type CaptureReason = 'at-risk' | 'server-reload' | 'reload';
+
+export interface RescueEdit
+{
+    seq: number;
+    label: string;
+    status: StudyEditStatus;
+    sentAt: number;
+}
+
+export interface RescueRecord
+{
+    key: string;
+    studyId: string;
+    chapterId: string;
+    reason: CaptureReason;
+    takenAt: number;
+    /**
+     *  The highest journal sequence number this copy covers.
+     */
+    coversSeq: number;
+    edits: RescueEdit[];
+    pgn: string | null;
+    treeJson: string | null;
+    snapshotError: string | null;
+}
+
+export interface CaptureRequest extends IStudyChapterCurrent
+{
+    reason: CaptureReason;
+    /**
+     *  Take a fresh copy even if the existing one already covers every at-risk edit.
+     */
+    force?: boolean;
+}
+
+interface EditGuardConfig
+{
+    graceMs: number;
+    reloadGraceMs: number;
+    maxRescues: number;
+}
+
+export interface StudyEditGuardOptions
+{
+    journal: StudyEditJournal;
+    storage: IIndexedDB;
+    snapshotProvider: SnapshotProvider;
+    getCurrent: () => IStudyChapterCurrent | null;
+    now?: () => number;
+    config?: Partial<EditGuardConfig>;
+    onChange?: () => void;
+}
+
+const KEY_PREFIX = 'rescue:';
+
+export class StudyEditGuard
+{
+    #journal: StudyEditJournal;
+    #storage: IIndexedDB;
+    #snapshot: SnapshotProvider;
+    #current: () => IStudyChapterCurrent | null;
+    #now: () => number;
+    #config: EditGuardConfig;
+    #onChange: () => void;
+    #rescues = new Map<string, RescueRecord>();
+    #writes = new Set<Promise<void>>();
+
+    constructor({ journal, storage, snapshotProvider, getCurrent, now = Date.now, config = {}, onChange = () => {} }: StudyEditGuardOptions)
+    {
+        this.#journal = journal;
+        this.#storage = storage;
+        this.#snapshot = snapshotProvider;
+        this.#current = getCurrent;
+        this.#now = now;
+        this.#onChange = onChange;
+        this.#config = { graceMs: 10_000, reloadGraceMs: 2_000, maxRescues: 20, ...config };
+    }
+
+    async init(): Promise<void>
+    {
+        for (const key of await this.#storage.keys(KEY_PREFIX))
+        {
+            const rawValue = await this.#storage.get(key);
+
+            if (!rawValue)
+            {
+                continue;
+            }
+
+            try
+            {
+                const record = JSON.parse(rawValue) as RescueRecord;
+
+                this.#rescues.set(record.key, record);
+            }
+            catch
+            {
+                // Skip a corrupt record.
+            }
+        }
+    }
+
+    #persist(record: RescueRecord): void
+    {
+        const p: Promise<void> = this.#storage
+            .set(`${KEY_PREFIX}${record.key}`, JSON.stringify(record))
+            .catch(() => {})
+            .finally(() => { this.#writes.delete(p); });
+
+        this.#writes.add(p);
+    }
+
+    async flush(): Promise<void>
+    {
+        await Promise.all([...this.#writes]);
+    }
+
+    /**
+     *  Saves a rescue copy of a chapter if any of its edits are at risk.
+     *
+     *  @Remarks  Synchronous on purpose: the page may replace its tree the instant we return.
+     */
+    capture({ studyId, chapterId, reason, force = false }: CaptureRequest): RescueRecord | null
+    {
+        const now = this.#now();
+        const graceMs = reason === 'at-risk' ? this.#config.graceMs : this.#config.reloadGraceMs;
+        const risky = this.#journal.atRisk({ studyId, chapterId, now, graceMs });
+
+        if (risky.length === 0)
+        {
+            return null;
+        }
+
+        const key = `${studyId}:${chapterId}`;
+        const top = Math.max(...risky.map((e) => e.seq));
+        const previous = this.#rescues.get(key);
+
+        if (previous && previous.coversSeq >= top && !force)
+        {
+            return null;
+        }
+
+        let snapshot: IStudyCurrentChapterSnapshot | null = null;
+        let snapshotError: string | null = null;
+
+        try
+        {
+            const taken = this.#snapshot();
+
+            if (taken.studyId === studyId && taken.chapterId === chapterId)
+            {
+                snapshot = taken;
+            }
+            else
+            {
+                snapshotError = 'the chapter on screen changed before a copy could be taken';
+            }
+        }
+        catch (e: unknown)
+        {
+            snapshotError = e instanceof Error ? e.message : String(e);
+        }
+
+        const record: RescueRecord =
+        {
+            key,
+            studyId,
+            chapterId,
+            reason,
+            takenAt: now,
+            coversSeq: top,
+            edits: risky.map((e) => ({ seq: e.seq, label: e.label, status: e.status, sentAt: e.sentAt })),
+            pgn: snapshot?.pgn ?? previous?.pgn ?? null,
+            treeJson: snapshot?.treeJson ?? previous?.treeJson ?? null,
+            snapshotError,
+        };
+
+        this.#rescues.set(key, record);
+        this.#evictOld();
+        this.#persist(record);
+        this.#onChange();
+
+        return record;
+    }
+
+    /**
+     *  Call every ~2 seconds.
+     */
+    tick(): void
+    {
+        const current = this.#current();
+
+        if (current)
+        {
+            this.capture({ ...current, reason: 'at-risk' });
+        }
+
+        // If the server confirmed everything after all, the rescue is not needed.
+
+        for (const record of [...this.#rescues.values()])
+        {
+            const stillOpen = record.edits.some((e) =>
+            {
+                const status = this.#journal.statusOf(e.seq);
+
+                return status === 'pending' || status === 'unsent';
+            });
+
+            if (!stillOpen)
+            {
+                this.#remove(record.key);
+            }
+        }
+    }
+
+    /**
+     *  Every rescue record, newest first.
+     */
+    rescues(): RescueRecord[]
+    {
+        return [...this.#rescues.values()].sort((a, b) => b.takenAt - a.takenAt);
+    }
+
+    dismiss(key: string): void
+    {
+        const record = this.#rescues.get(key);
+
+        if (!record)
+        {
+            return;
+        }
+
+        this.#journal.abandon({ studyId: record.studyId, chapterId: record.chapterId });
+        this.#remove(key);
+    }
+
+    #remove(key: string): void
+    {
+        if (!this.#rescues.delete(key))
+        {
+            return;
+        }
+
+        this.#storage.delete(`${KEY_PREFIX}${key}`).catch(() => {});
+        this.#onChange();
+    }
+
+    #evictOld(): void
+    {
+        for (const record of this.rescues().slice(this.#config.maxRescues))
+        {
+            this.#remove(record.key);
+        }
+    }
+}

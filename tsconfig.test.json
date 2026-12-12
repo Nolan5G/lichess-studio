@@ -1,0 +1,6 @@
+{
+  // Type-checks the tests as well. Tests run in Node, so this one adds Node's types.
+  "extends": "./tsconfig.json",
+  "compilerOptions": { "types": ["node"] },
+  "include": ["src", "test", "extension-env.d.ts"]
+}
