@@ -7,9 +7,9 @@
 
 import type { HttpLimits, LimitsConfig } from './config.ts';
 import { jitterMs } from './jitter.ts';
-import type { Clock } from '../../abstractions/clock.ts';
-import type { Lock } from '../../abstractions/lock.ts';
-import type { UsageRecorder } from '../../abstractions/usageRecorder.ts';
+import type { IClock } from '../../abstractions/clock.ts';
+import type { ILock } from '../../abstractions/lock.ts';
+import type { IUsageRecorder } from '../../abstractions/usageRecorder.ts';
 import type { ITripwire } from './tripwire.ts';
 import type { ILocalStorageWithJson } from '../../browser/localStorage.ts';
 
@@ -95,10 +95,10 @@ export class HttpGate
     #cfg: HttpLimits;
     readonly #tripwire: ITripwire;
     #store: ILocalStorageWithJson;
-    #locks: Lock;
-    #clock: Clock;
+    #locks: ILock;
+    #clock: IClock;
     #random: () => number;
-    #log: UsageRecorder | null;
+    #log: IUsageRecorder | null;
 
     constructor
     (
@@ -107,10 +107,10 @@ export class HttpGate
             config: LimitsConfig;
             tripwire: ITripwire;
             store: ILocalStorageWithJson;
-            locks: Lock;
-            clock: Clock;
+            locks: ILock;
+            clock: IClock;
             random?: () => number;
-            log?: UsageRecorder | null;
+            log?: IUsageRecorder | null;
         }
     )
     {

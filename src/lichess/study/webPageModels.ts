@@ -24,7 +24,7 @@ type AnyFunction = (...args: unknown[]) => unknown;
 /**
  *   Specifies a way to provide information on which study chapter is currently open.
  */
-export interface IStudyChapterCurrent
+export interface StudyChapterRef
 {
     studyId: string;
     chapterId: string;
@@ -33,7 +33,7 @@ export interface IStudyChapterCurrent
 /**
  *   Specifies the snapshot structure of the study's current chapter screen state.
  */
-export interface IStudyCurrentChapterSnapshot
+export interface StudyChapterSnapshot
 {
     studyId: string;
     chapterId: string;
@@ -72,14 +72,14 @@ export interface IStudyPage
     /**
      *  The study and chapter currently on screen, or null if the page is not ready.
      */
-    currentChapter(): IStudyChapterCurrent | null;
+    currentChapter(): StudyChapterRef | null;
 
     /**
      *  A copy of the chapter currently on screen (PGN + move tree).
      *
      *  @Throws  Error  when the move tree is not available.
      */
-    takeSnapshot(): IStudyCurrentChapterSnapshot;
+    takeSnapshot(): StudyChapterSnapshot;
 }
 
 /**
@@ -94,7 +94,7 @@ export class LichessStudyPage implements IStudyPage
         this.#page = page;
     }
 
-    currentChapter(): IStudyChapterCurrent | null
+    currentChapter(): StudyChapterRef | null
     {
         const study = this.#study();
 
@@ -120,7 +120,7 @@ export class LichessStudyPage implements IStudyPage
         return `${studyName} / ${chapterName} (rescued)`;
     }
 
-    takeSnapshot(): IStudyCurrentChapterSnapshot
+    takeSnapshot(): StudyChapterSnapshot
     {
         const current = this.currentChapter();
         const root = this.treeRoot();

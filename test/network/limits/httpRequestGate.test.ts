@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { InProcessLock } from '../../../src/abstractions/lock.ts';
-import type { Lock } from '../../../src/abstractions/lock.ts';
+import type { ILock } from '../../../src/abstractions/lock.ts';
 import type { ILocalStorageWithJson } from '../../../src/browser/localStorage.ts';
 import { resolveConfig } from '../../../src/network/limits/config.ts';
 import type { ConfigOverrides } from '../../../src/network/limits/config.ts';
@@ -10,7 +10,7 @@ import { Tripwire } from '../../../src/network/limits/tripwire.ts';
 import { UsageLog } from '../../../src/network/limits/usageLog.ts';
 import { FakeClock, memoryLocalStorage, okResponse, seededRandom, tooMany } from '../../helpers/fakes.ts';
 
-interface Shared { clock?: FakeClock; store?: ILocalStorageWithJson; locks?: Lock }
+interface Shared { clock?: FakeClock; store?: ILocalStorageWithJson; locks?: ILock }
 
 function make(overrides: ConfigOverrides = {}, shared: Shared = {}) {
   const config = resolveConfig(overrides);

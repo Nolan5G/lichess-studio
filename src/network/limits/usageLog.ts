@@ -10,7 +10,7 @@
 //
 
 import type { ILocalStorageWithJson } from '../../browser/localStorage.ts';
-import type { UsageRecorder } from '../../abstractions/usageRecorder.ts';
+import type { IUsageRecorder } from '../../abstractions/usageRecorder.ts';
 
 const KEY = 'lsn:usage:v1';
 
@@ -29,7 +29,7 @@ interface Saved
     events: UsageEvent[]
 }
 
-export class UsageLog implements UsageRecorder
+export class UsageLog implements IUsageRecorder
 {
     #store: ILocalStorageWithJson;
     #max: number;

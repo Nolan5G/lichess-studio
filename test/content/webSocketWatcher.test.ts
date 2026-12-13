@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { LichessWebSocketWatcher } from '../../src/content/webSocketWatcher.ts';
-import type { LichessWebSocketHandlers } from '../../src/content/webSocketWatcher.ts';
+import type { ILichessWebSocketHandlers } from '../../src/content/webSocketWatcher.ts';
 import { isStudySocketUrl } from '../../src/lichess/study/editProtocol.ts';
 import { FakeWebSocket } from '../helpers/fakes.ts';
 
@@ -9,7 +9,7 @@ const URL1 = 'wss://socket5.lichess.org/study/abc12345/socket/v6?sri=SRI1&v=7';
 
 function recorder() {
   const log: string[] = [];
-  const handlers: LichessWebSocketHandlers = {
+  const handlers: ILichessWebSocketHandlers = {
     onSend: (e) => log.push(`send:${String(e.data)}@${e.readyState}`),
     onOpen: (e) => log.push(`open:${e.alreadyOpen}`),
     onMessage: (e) => log.push(`message:${String(e.data)}`),

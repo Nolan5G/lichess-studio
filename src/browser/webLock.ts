@@ -5,9 +5,9 @@
 //
 //
 
-import type { Lock } from '../abstractions/lock.ts';
+import type { ILock } from '../abstractions/lock.ts';
 
-export class WebLock implements Lock
+export class WebLock implements ILock
 {
     private readonly lockManager: LockManager;
 

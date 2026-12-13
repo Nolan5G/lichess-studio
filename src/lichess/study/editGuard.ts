@@ -19,10 +19,10 @@
 //
 //    Nothing here sends anything to Lichess; it only saves locally.
 
-import type { Clock } from '../../abstractions/clock.ts'
+import type { IClock } from '../../abstractions/clock.ts'
 import type { IIndexedDB } from '../../browser/indexedDB.ts'
 import type { IStudyEditJournal, StudyEditStatus } from './editJournal.ts'
-import type { IStudyChapterCurrent, IStudyCurrentChapterSnapshot, IStudyPage } from './webPageModels.ts'
+import type { IStudyPage, StudyChapterRef, StudyChapterSnapshot } from './webPageModels.ts'
 
 export type CaptureReason = 'at-risk' | 'server-reload' | 'reload';
 
@@ -51,7 +51,7 @@ export interface RescueRecord
     snapshotError: string | null;
 }
 
-export interface CaptureRequest extends IStudyChapterCurrent
+export interface CaptureRequest extends StudyChapterRef
 {
     reason: CaptureReason;
     /**
@@ -98,7 +98,7 @@ export interface StudyEditGuardOptions
     journal: IStudyEditJournal;
     storage: IIndexedDB;
     page: IStudyPage;
-    clock: Clock;
+    clock: IClock;
     config?: Partial<EditGuardConfig>;
     onChange?: () => void;
 }
@@ -110,7 +110,7 @@ export class StudyEditGuard implements IStudyEditGuard
     readonly #journal: IStudyEditJournal;
     #storage: IIndexedDB;
     readonly #page: IStudyPage;
-    readonly #clock: Clock;
+    readonly #clock: IClock;
     #config: EditGuardConfig;
     #onChange: () => void;
     #rescues = new Map<string, RescueRecord>();
@@ -190,7 +190,7 @@ export class StudyEditGuard implements IStudyEditGuard
             return null;
         }
 
-        let snapshot: IStudyCurrentChapterSnapshot | null = null;
+        let snapshot: StudyChapterSnapshot | null = null;
         let snapshotError: string | null = null;
 
         try

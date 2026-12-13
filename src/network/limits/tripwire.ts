@@ -16,7 +16,7 @@
 //
 
 import type { TripwireLimits } from './config.ts';
-import type { UsageRecorder } from '../../abstractions/usageRecorder.ts';
+import type { IUsageRecorder } from '../../abstractions/usageRecorder.ts';
 import type { ILocalStorageWithJson } from '../../browser/localStorage.ts';
 import type { TripCooldown, TripStatus, TripStopped } from './tripwireStatus.ts';
 
@@ -52,9 +52,9 @@ export class Tripwire implements ITripwire
 {
     #store: ILocalStorageWithJson;
     #cfg: TripwireLimits;
-    #log: UsageRecorder | null;
+    #log: IUsageRecorder | null;
 
-    constructor({ store, config, log = null }: { store: ILocalStorageWithJson; config: { tripwire: TripwireLimits }; log?: UsageRecorder | null })
+    constructor({ store, config, log = null }: { store: ILocalStorageWithJson; config: { tripwire: TripwireLimits }; log?: IUsageRecorder | null })
     {
         this.#store = store;
         this.#cfg = config.tripwire;

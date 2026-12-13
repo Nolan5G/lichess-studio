@@ -6,7 +6,7 @@ import { LichessWebSocketWatcher } from '../../src/content/webSocketWatcher.ts';
 import { StudyEditGuard } from '../../src/lichess/study/editGuard.ts';
 import { StudyEditJournal } from '../../src/lichess/study/editJournal.ts';
 import { isStudySocketUrl } from '../../src/lichess/study/editProtocol.ts';
-import type { IStudyChapterCurrent, IStudyCurrentChapterSnapshot } from '../../src/lichess/study/webPageModels.ts';
+import type { StudyChapterRef, StudyChapterSnapshot } from '../../src/lichess/study/webPageModels.ts';
 import { resolveConfig } from '../../src/network/limits/config.ts';
 import { Tripwire } from '../../src/network/limits/tripwire.ts';
 import { UsageLog } from '../../src/network/limits/usageLog.ts';
@@ -14,14 +14,14 @@ import { WsPacer } from '../../src/network/limits/webSocketsPacer.ts';
 import { FakeClock, FakeStudyPage, FakeWebSocket, MemoryAsyncStore, memoryLocalStorage, seededRandom } from '../helpers/fakes.ts';
 
 const URL1 = 'wss://socket5.lichess.org/study/abc12345/socket/v6?sri=SRI1&v=7';
-const CUR: IStudyChapterCurrent = { studyId: 'abc12345', chapterId: 'c1' };
+const CUR: StudyChapterRef = { studyId: 'abc12345', chapterId: 'c1' };
 const frame = (t: string, d: Record<string, unknown>): string => JSON.stringify({ t, d: { ch: 'c1', ...d } });
 const echo = (t: string, d: { path?: string } & Record<string, unknown>): Record<string, unknown> =>
   ({ t, d: { p: { chapterId: 'c1', path: d.path ?? '' }, w: { u: 'me', s: 'SRI1' }, ...d }, v: 1 });
 
 // Builds the whole system around a fake WebSocket class and a fake clock.
 async function build({ storage = new MemoryAsyncStore(), snapshot, current = CUR, deferStart = false }: {
-  storage?: IIndexedDB; snapshot?: () => IStudyCurrentChapterSnapshot; current?: IStudyChapterCurrent | null; deferStart?: boolean;
+  storage?: IIndexedDB; snapshot?: () => StudyChapterSnapshot; current?: StudyChapterRef | null; deferStart?: boolean;
 } = {}) {
   class WS extends FakeWebSocket {}
   const clock = new FakeClock();

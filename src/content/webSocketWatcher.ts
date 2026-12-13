@@ -28,7 +28,7 @@ export interface WatchedLichessWebSocketClose
     code: number;
 }
 
-export interface LichessWebSocketHandlers
+export interface ILichessWebSocketHandlers
 {
     onSend(e: WatchedLichessWebSocketSend): void;
     onOpen(e: WatchedLichessWebSocketOpen): void;
@@ -63,7 +63,7 @@ export interface ILichessWebSocketWatcher
     /**
      * Begins delivering socket events (buffered ones first, in order).
      */
-    start(handlers: LichessWebSocketHandlers): void;
+    start(handlers: ILichessWebSocketHandlers): void;
 
     uninstall(): void;
 }
@@ -76,7 +76,7 @@ export class LichessWebSocketWatcher implements ILichessWebSocketWatcher
     #originalSendPrototype: WebSocket['send'] | null = null;
     #watchedSockets = new WeakSet<WebSocket>();
     #buffer: LichessWebSocketEvent[] = [];
-    #handlers: LichessWebSocketHandlers | null = null;
+    #handlers: ILichessWebSocketHandlers | null = null;
 
     constructor({ webSocketClass, filter, onError }: LichessWebSocketWatcherOptions)
     {
@@ -112,7 +112,7 @@ export class LichessWebSocketWatcher implements ILichessWebSocketWatcher
     /**
      *  Delivers buffered events, then live ones.
      */
-    start(handlers: LichessWebSocketHandlers): void
+    start(handlers: ILichessWebSocketHandlers): void
     {
         this.#handlers = handlers;
 
@@ -201,7 +201,7 @@ export class LichessWebSocketWatcher implements ILichessWebSocketWatcher
         }
     }
 
-    #dispatch(handlers: LichessWebSocketHandlers, event: LichessWebSocketEvent)
+    #dispatch(handlers: ILichessWebSocketHandlers, event: LichessWebSocketEvent)
     {
         try
         {

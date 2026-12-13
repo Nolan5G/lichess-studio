@@ -3,7 +3,7 @@
  *
  *  @Remarks  This is injected so tests can simulate both.
  */
-export interface Clock
+export interface IClock
 {
     now(): number;
     sleep(ms: number): Promise<void>;
@@ -12,7 +12,7 @@ export interface Clock
 /**
  *  The real clock:  `Date.now()` and `setTimeout`.
  */
-export class SystemClock implements Clock
+export class SystemClock implements IClock
 {
     now(): number
     {

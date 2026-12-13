@@ -20,7 +20,7 @@ import type { EditData, EditKind, EditKindName, Sri } from './editProtocol.ts'
 import type { IIndexedDB } from '../../browser/indexedDB.ts';
 import { flattenWebSocketMessages } from '../../browser/webSocketMessage.ts';
 import type { WebSocketMessage } from '../../browser/webSocketMessage.ts';
-import type { IStudyChapterCurrent } from './webPageModels.ts';
+import type { StudyChapterRef } from './webPageModels.ts';
 
 export type StudyEditStatus =
     'pending' | 'unsent' | 'confirmed' | 'abandoned';
@@ -69,7 +69,7 @@ export interface StudyEditIncomingContext
     now: number;
 }
 
-export interface StudyEditAtRiskQuery extends IStudyChapterCurrent
+export interface StudyEditAtRiskQuery extends StudyChapterRef
 {
     now: number;
     graceMs?: number;
@@ -114,7 +114,7 @@ export interface IStudyEditJournal
     statusOf(seq: number): StudyEditStatus | 'gone';
     atRisk(query: StudyEditAtRiskQuery): StudyEditJournalEntry[];
     unconfirmedCount(filter?: StudyEditChapterFilter): number;
-    abandon(chapter: IStudyChapterCurrent): void;
+    abandon(chapter: StudyChapterRef): void;
     prune(now: number): Promise<void>;
 }
 
@@ -317,7 +317,7 @@ export class StudyEditJournal implements IStudyEditJournal
             && (chapterId === undefined || e.chapterId === chapterId)).length;
     }
 
-    abandon({ studyId, chapterId }: IStudyChapterCurrent): void
+    abandon({ studyId, chapterId }: StudyChapterRef): void
     {
         for (const e of this.#entries.values())
         {

@@ -10,7 +10,7 @@
 
 import { SystemClock } from '../abstractions/clock.ts';
 import { InProcessLock } from '../abstractions/lock.ts';
-import type { Lock } from '../abstractions/lock.ts';
+import type { ILock } from '../abstractions/lock.ts';
 import { IndexedDB } from '../browser/indexedDB.ts';
 import { LocalStorageWithJson } from '../browser/localStorage.ts';
 import { WebLock } from '../browser/webLock.ts';
@@ -168,7 +168,7 @@ export class SafetyNetRuntime
     /**
      *  Web Locks are shared across tabs;  the in-process fallback only covers this tab.
      */
-    #createLock(): Lock
+    #createLock(): ILock
     {
         const locks = this.#window.navigator.locks;
 

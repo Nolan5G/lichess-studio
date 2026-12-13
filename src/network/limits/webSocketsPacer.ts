@@ -13,7 +13,7 @@
 
 import type { LimitsConfig, WsLimits } from './config.ts';
 import { jitterMs } from './jitter.ts';
-import type { UsageRecorder } from '../../abstractions/usageRecorder.ts';
+import type { IUsageRecorder } from '../../abstractions/usageRecorder.ts';
 import type { ITripwire } from './tripwire.ts';
 import type { CheckResult } from './pacerCheckResult.ts';
 
@@ -45,7 +45,7 @@ export class WsPacer implements IWsPacer
     #cfg: WsLimits;
     readonly #tripwire: ITripwire;
     #random: () => number;
-    #log: UsageRecorder | null;
+    #log: IUsageRecorder | null;
     #sends: number[] = [];   // timestamps of every send on this connection (page + ours)
     #nextAt = 0;             // earliest time for our next send
     #connected = false;
@@ -54,7 +54,7 @@ export class WsPacer implements IWsPacer
     constructor
     (
         { config, tripwire, random = Math.random, log = null }:
-        { config: LimitsConfig; tripwire: ITripwire; random?: () => number; log?: UsageRecorder | null }
+        { config: LimitsConfig; tripwire: ITripwire; random?: () => number; log?: IUsageRecorder | null }
     )
     {
         this.#cfg = config.ws;

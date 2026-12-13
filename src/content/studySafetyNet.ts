@@ -8,7 +8,7 @@
 //    It never touches the browser itself (see `safetyNetRuntime.ts` for that).
 //
 
-import type { Clock } from '../abstractions/clock.ts';
+import type { IClock } from '../abstractions/clock.ts';
 import { parseWebSocketMessage } from '../browser/webSocketMessage.ts';
 import type { IStudyEditGuard, RescueRecord } from '../lichess/study/editGuard.ts';
 import type { IStudyEditJournal } from '../lichess/study/editJournal.ts';
@@ -20,7 +20,7 @@ import type { ITripwire } from '../network/limits/tripwire.ts';
 import type { TripStatus } from '../network/limits/tripwireStatus.ts';
 import type { IWsPacer } from '../network/limits/webSocketsPacer.ts';
 import type {
-    LichessWebSocketHandlers,
+    ILichessWebSocketHandlers,
     WatchedLichessWebSocketClose,
     WatchedLichessWebSocketMessage,
     WatchedLichessWebSocketOpen,
@@ -37,17 +37,17 @@ export interface StudySafetyNetOptions
     pacer: IWsPacer;
     tripwire: ITripwire;
     page: IStudyPage;
-    clock: Clock;
+    clock: IClock;
     getOnline?: () => boolean;
 }
 
-export class StudySafetyNet implements LichessWebSocketHandlers
+export class StudySafetyNet implements ILichessWebSocketHandlers
 {
     readonly #journal: IStudyEditJournal;
     readonly #guard: IStudyEditGuard;
     readonly #pacer: IWsPacer;
     readonly #tripwire: ITripwire;
-    readonly #clock: Clock;
+    readonly #clock: IClock;
     readonly #getOnline: () => boolean;
     readonly #page: IStudyPage;
     #socket: { readyState: number; url: string | null } = { readyState: OPEN, url: null };
@@ -64,7 +64,7 @@ export class StudySafetyNet implements LichessWebSocketHandlers
     }
 
     //------------------------------------------------------------------------------------------
-    //  Socket events (LichessWebSocketHandlers).
+    //  Socket events (ILichessWebSocketHandlers).
     //  Arrow properties, so they can be passed around without losing `this`.
     //------------------------------------------------------------------------------------------
 
