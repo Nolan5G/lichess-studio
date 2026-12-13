@@ -16,7 +16,8 @@ import { sriFromUrl, studyIdFromUrl } from '../lichess/study/editProtocol.ts';
 import { computeStatus } from '../lichess/study/editStatus.ts';
 import type { Status } from '../lichess/study/editStatus.ts';
 import type { IStudyPage } from '../lichess/study/webPageModels.ts';
-import type { ITripwire, TripStatus } from '../network/limits/tripwire.ts';
+import type { ITripwire } from '../network/limits/tripwire.ts';
+import type { TripStatus } from '../network/limits/tripwireStatus.ts';
 import type { IWsPacer } from '../network/limits/webSocketsPacer.ts';
 import type {
     LichessWebSocketHandlers,

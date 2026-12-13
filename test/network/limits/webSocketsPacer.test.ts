@@ -106,6 +106,14 @@ test('resume() does not skip the cooldown', () => {
   assert.equal(tripwire.status(T0 + 20).state, 'cooldown');
 });
 
+test('trip() reports the cooldown / stop it caused; status() carries `until` only while paused', () => {
+  const { tripwire } = make();
+  assert.deepEqual(tripwire.status(T0), { state: 'ok', trips: 0 });
+  assert.deepEqual(tripwire.trip('http-429', T0), { state: 'cooldown', until: T0 + 60_000, trips: 1 });
+  assert.deepEqual(tripwire.trip('http-429', T0 + 10, { cooldownMs: 120_000 }), { state: 'stopped', until: T0 + 120_010, trips: 2 });
+  assert.deepEqual(tripwire.status(T0 + 10), { state: 'stopped', until: T0 + 120_010, trips: 2 });
+});
+
 test('trips are forgotten after an hour', () => {
   const { tripwire } = make();
   tripwire.trip('http-429', T0);

@@ -18,6 +18,7 @@
 import type { TripwireLimits } from './config.ts';
 import type { UsageRecorder } from '../../abstractions/usageRecorder.ts';
 import type { ILocalStorageWithJson } from '../../browser/localStorage.ts';
+import type { TripCooldown, TripStatus, TripStopped } from './tripwireStatus.ts';
 
 const KEY = 'lsn:tripwire:v1';
 
@@ -28,19 +29,15 @@ interface TripState
     stopped: boolean
 }
 
-export interface TripStatus
-{
-    state: 'ok' | 'cooldown' | 'stopped';
-    until: number;
-    trips: number
-}
-
 /**
  *  Specifies the shared "fail closed" switch (see `Tripwire`).
  */
 export interface ITripwire
 {
-    trip(kind: string, now: number, options?: { cooldownMs?: number }): TripStatus;
+    /**
+     *  Records a 429 / forced disconnect.  Always leaves the tripwire in a cooldown, or stopped.
+     */
+    trip(kind: string, now: number, options?: { cooldownMs?: number }): TripCooldown | TripStopped;
     status(now: number): TripStatus;
 
     /**
@@ -73,7 +70,7 @@ export class Tripwire implements ITripwire
         return s;
     }
 
-    trip(kind: string, now: number, { cooldownMs = 0 }: { cooldownMs?: number } = {}): TripStatus
+    trip(kind: string, now: number, { cooldownMs = 0 }: { cooldownMs?: number } = {}): TripCooldown | TripStopped
     {
         const s = this.#load(now);
 
@@ -89,7 +86,9 @@ export class Tripwire implements ITripwire
 
         this.#log?.record('trip', now, { kind, stopped: s.stopped });
 
-        return this.status(now);
+        return s.stopped
+            ? { state: 'stopped', until: s.cooldownUntil, trips: s.trips.length }
+            : { state: 'cooldown', until: s.cooldownUntil, trips: s.trips.length };
     }
 
     status(now: number): TripStatus
@@ -106,7 +105,7 @@ export class Tripwire implements ITripwire
             return { state: 'cooldown', until: s.cooldownUntil, trips: s.trips.length };
         }
 
-        return { state: 'ok', until: 0, trips: s.trips.length };
+        return { state: 'ok', trips: s.trips.length };
     }
 
     /** 1 normally; reduced while a recent trip is remembered. Gaps are divided by this. */

@@ -15,16 +15,7 @@ import type { LimitsConfig, WsLimits } from './config.ts';
 import { jitterMs } from './jitter.ts';
 import type { UsageRecorder } from '../../abstractions/usageRecorder.ts';
 import type { ITripwire } from './tripwire.ts';
-
-export type CheckReason = 'ok' | 'stopped' | 'cooldown' | 'disconnected' | 'unstable' | 'gap' | 'window';
-
-/** waitMs === null means "until something changes" (reconnect, resume), not "until a known time". */
-export interface CheckResult
-{
-    ok: boolean;
-    waitMs: number | null;
-    reason: CheckReason
-}
+import type { CheckResult } from './pacerCheckResult.ts';
 
 /**
  *  Specifies the study WebSocket send budget (see `WsPacer`).
