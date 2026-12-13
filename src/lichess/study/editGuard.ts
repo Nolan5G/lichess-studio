@@ -19,9 +19,13 @@
 //
 //    Nothing here sends anything to Lichess; it only saves locally.
 
+import type { IClock } from '../../abstractions/clock.ts'
 import type { IIndexedDB } from '../../browser/indexedDB.ts'
-import type { StudyEditJournal, StudyEditStatus } from './editJournal.ts'
-import type { IStudyChapterCurrent, IStudyCurrentChapterSnapshot, SnapshotProvider } from './webPageModels.ts'
+import { JsonRecordStore } from '../../browser/jsonRecordStore.ts'
+import { isDictionary } from '../../common/dictionary.ts'
+import { isStudyEditStatus } from './editJournal.ts'
+import type { IStudyEditJournal, StudyEditStatus } from './editJournal.ts'
+import type { IStudyPage, StudyChapterRef, StudyChapterSnapshot } from './webPageModels.ts'
 
 export type CaptureReason = 'at-risk' | 'server-reload' | 'reload';
 
@@ -50,13 +54,70 @@ export interface RescueRecord
     snapshotError: string | null;
 }
 
-export interface CaptureRequest extends IStudyChapterCurrent
+const CAPTURE_REASONS: ReadonlySet<string> = new Set<CaptureReason>(['at-risk', 'server-reload', 'reload']);
+
+const isStringOrNull = (value: unknown): boolean => value === null || typeof value === 'string';
+
+function isRescueEdit(value: unknown): value is RescueEdit
+{
+    return isDictionary(value)
+        && typeof value.seq === 'number'
+        && typeof value.label === 'string'
+        && isStudyEditStatus(value.status)
+        && typeof value.sentAt === 'number';
+}
+
+/**
+ *  Determines whether a value read back from storage is a well-formed rescue record.
+ */
+export function isRescueRecord(value: unknown): value is RescueRecord
+{
+    return isDictionary(value)
+        && typeof value.key === 'string'
+        && typeof value.studyId === 'string'
+        && typeof value.chapterId === 'string'
+        && typeof value.reason === 'string' && CAPTURE_REASONS.has(value.reason)
+        && typeof value.takenAt === 'number'
+        && typeof value.coversSeq === 'number'
+        && Array.isArray(value.edits) && value.edits.every(isRescueEdit)
+        && isStringOrNull(value.pgn)
+        && isStringOrNull(value.treeJson)
+        && isStringOrNull(value.snapshotError);
+}
+
+export interface CaptureRequest extends StudyChapterRef
 {
     reason: CaptureReason;
     /**
      *  Take a fresh copy even if the existing one already covers every at-risk edit.
      */
     force?: boolean;
+}
+
+/**
+ *  Specifies the keeper of rescue copies (see `StudyEditGuard`).
+ */
+export interface IStudyEditGuard
+{
+    init(): Promise<void>;
+    flush(): Promise<void>;
+
+    /**
+     *  Saves a rescue copy of a chapter if any of its edits are at risk.
+     */
+    capture(request: CaptureRequest): RescueRecord | null;
+
+    /**
+     *  Call every ~2 seconds.
+     */
+    tick(): void;
+
+    /**
+     *  Every rescue record, newest first.
+     */
+    rescues(): RescueRecord[];
+
+    dismiss(key: string): void;
 }
 
 interface EditGuardConfig
@@ -68,77 +129,50 @@ interface EditGuardConfig
 
 export interface StudyEditGuardOptions
 {
-    journal: StudyEditJournal;
+    journal: IStudyEditJournal;
     storage: IIndexedDB;
-    snapshotProvider: SnapshotProvider;
-    getCurrent: () => IStudyChapterCurrent | null;
-    now?: () => number;
+    page: IStudyPage;
+    clock: IClock;
     config?: Partial<EditGuardConfig>;
     onChange?: () => void;
 }
 
-const KEY_PREFIX = 'rescue:';
-
-export class StudyEditGuard
+export class StudyEditGuard implements IStudyEditGuard
 {
-    #journal: StudyEditJournal;
-    #storage: IIndexedDB;
-    #snapshot: SnapshotProvider;
-    #current: () => IStudyChapterCurrent | null;
-    #now: () => number;
-    #config: EditGuardConfig;
-    #onChange: () => void;
-    #rescues = new Map<string, RescueRecord>();
-    #writes = new Set<Promise<void>>();
+    private readonly _journal: IStudyEditJournal;
+    private readonly _store: JsonRecordStore<RescueRecord>;
+    private readonly _page: IStudyPage;
+    private readonly _clock: IClock;
+    private readonly _config: EditGuardConfig;
+    private readonly _onChange: () => void;
+    private readonly _rescues = new Map<string, RescueRecord>();
 
-    constructor({ journal, storage, snapshotProvider, getCurrent, now = Date.now, config = {}, onChange = () => {} }: StudyEditGuardOptions)
+    constructor({ journal, storage, page, clock, config = {}, onChange = () => {} }: StudyEditGuardOptions)
     {
-        this.#journal = journal;
-        this.#storage = storage;
-        this.#snapshot = snapshotProvider;
-        this.#current = getCurrent;
-        this.#now = now;
-        this.#onChange = onChange;
-        this.#config = { graceMs: 10_000, reloadGraceMs: 2_000, maxRescues: 20, ...config };
+        this._journal = journal;
+        this._store = new JsonRecordStore({ storage, prefix: 'rescue:', isRecord: isRescueRecord });
+        this._page = page;
+        this._clock = clock;
+        this._onChange = onChange;
+        this._config = { graceMs: 10_000, reloadGraceMs: 2_000, maxRescues: 20, ...config };
     }
 
-    async init(): Promise<void>
+    public async init(): Promise<void>
     {
-        for (const key of await this.#storage.keys(KEY_PREFIX))
+        for (const record of await this._store.loadAll())
         {
-            const rawValue = await this.#storage.get(key);
-
-            if (!rawValue)
-            {
-                continue;
-            }
-
-            try
-            {
-                const record = JSON.parse(rawValue) as RescueRecord;
-
-                this.#rescues.set(record.key, record);
-            }
-            catch
-            {
-                // Skip a corrupt record.
-            }
+            this._rescues.set(record.key, record);
         }
     }
 
-    #persist(record: RescueRecord): void
+    private persist(record: RescueRecord): void
     {
-        const p: Promise<void> = this.#storage
-            .set(`${KEY_PREFIX}${record.key}`, JSON.stringify(record))
-            .catch(() => {})
-            .finally(() => { this.#writes.delete(p); });
-
-        this.#writes.add(p);
+        this._store.save(record.key, record);
     }
 
-    async flush(): Promise<void>
+    public async flush(): Promise<void>
     {
-        await Promise.all([...this.#writes]);
+        await this._store.flush();
     }
 
     /**
@@ -146,11 +180,11 @@ export class StudyEditGuard
      *
      *  @Remarks  Synchronous on purpose: the page may replace its tree the instant we return.
      */
-    capture({ studyId, chapterId, reason, force = false }: CaptureRequest): RescueRecord | null
+    public capture({ studyId, chapterId, reason, force = false }: CaptureRequest): RescueRecord | null
     {
-        const now = this.#now();
-        const graceMs = reason === 'at-risk' ? this.#config.graceMs : this.#config.reloadGraceMs;
-        const risky = this.#journal.atRisk({ studyId, chapterId, now, graceMs });
+        const now = this._clock.now();
+        const graceMs = reason === 'at-risk' ? this._config.graceMs : this._config.reloadGraceMs;
+        const risky = this._journal.atRisk({ studyId, chapterId, now, graceMs });
 
         if (risky.length === 0)
         {
@@ -159,19 +193,19 @@ export class StudyEditGuard
 
         const key = `${studyId}:${chapterId}`;
         const top = Math.max(...risky.map((e) => e.seq));
-        const previous = this.#rescues.get(key);
+        const previous = this._rescues.get(key);
 
         if (previous && previous.coversSeq >= top && !force)
         {
             return null;
         }
 
-        let snapshot: IStudyCurrentChapterSnapshot | null = null;
+        let snapshot: StudyChapterSnapshot | null = null;
         let snapshotError: string | null = null;
 
         try
         {
-            const taken = this.#snapshot();
+            const taken = this._page.takeSnapshot();
 
             if (taken.studyId === studyId && taken.chapterId === chapterId)
             {
@@ -201,10 +235,10 @@ export class StudyEditGuard
             snapshotError,
         };
 
-        this.#rescues.set(key, record);
-        this.#evictOld();
-        this.#persist(record);
-        this.#onChange();
+        this._rescues.set(key, record);
+        this.evictOld();
+        this.persist(record);
+        this._onChange();
 
         return record;
     }
@@ -212,9 +246,9 @@ export class StudyEditGuard
     /**
      *  Call every ~2 seconds.
      */
-    tick(): void
+    public tick(): void
     {
-        const current = this.#current();
+        const current = this._page.currentChapter();
 
         if (current)
         {
@@ -223,18 +257,18 @@ export class StudyEditGuard
 
         // If the server confirmed everything after all, the rescue is not needed.
 
-        for (const record of [...this.#rescues.values()])
+        for (const record of [...this._rescues.values()])
         {
             const stillOpen = record.edits.some((e) =>
             {
-                const status = this.#journal.statusOf(e.seq);
+                const status = this._journal.statusOf(e.seq);
 
                 return status === 'pending' || status === 'unsent';
             });
 
             if (!stillOpen)
             {
-                this.#remove(record.key);
+                this.remove(record.key);
             }
         }
     }
@@ -242,40 +276,40 @@ export class StudyEditGuard
     /**
      *  Every rescue record, newest first.
      */
-    rescues(): RescueRecord[]
+    public rescues(): RescueRecord[]
     {
-        return [...this.#rescues.values()].sort((a, b) => b.takenAt - a.takenAt);
+        return [...this._rescues.values()].sort((a, b) => b.takenAt - a.takenAt);
     }
 
-    dismiss(key: string): void
+    public dismiss(key: string): void
     {
-        const record = this.#rescues.get(key);
+        const record = this._rescues.get(key);
 
         if (!record)
         {
             return;
         }
 
-        this.#journal.abandon({ studyId: record.studyId, chapterId: record.chapterId });
-        this.#remove(key);
+        this._journal.abandon({ studyId: record.studyId, chapterId: record.chapterId });
+        this.remove(key);
     }
 
-    #remove(key: string): void
+    private remove(key: string): void
     {
-        if (!this.#rescues.delete(key))
+        if (!this._rescues.delete(key))
         {
             return;
         }
 
-        this.#storage.delete(`${KEY_PREFIX}${key}`).catch(() => {});
-        this.#onChange();
+        void this._store.delete(key);
+        this._onChange();
     }
 
-    #evictOld(): void
+    private evictOld(): void
     {
-        for (const record of this.rescues().slice(this.#config.maxRescues))
+        for (const record of this.rescues().slice(this._config.maxRescues))
         {
-            this.#remove(record.key);
+            this.remove(record.key);
         }
     }
 }

@@ -1,13 +1,14 @@
 // Test doubles. Nothing here talks to a network or a real browser.
-import type { Clock } from '../../src/abstractions/clock.ts';
+import type { IClock } from '../../src/abstractions/clock.ts';
 import type { IIndexedDB } from '../../src/browser/indexedDB.ts';
 import { LocalStorageWithJson } from '../../src/browser/localStorage.ts';
 import type { WebSocketMessage } from '../../src/browser/webSocketMessage.ts';
+import type { IStudyPage, StudyChapterRef, StudyChapterSnapshot } from '../../src/lichess/study/webPageModels.ts';
 
 const microticks = async (): Promise<void> => { for (let i = 0; i < 20; i++) await Promise.resolve(); };
 
 /** A clock you control. sleep() only finishes when you advance() past it. */
-export class FakeClock implements Clock {
+export class FakeClock implements IClock {
   t: number;
   #timers: Array<{ at: number; resolve: () => void }> = [];
   constructor(start = 1_000_000) { this.t = start; }
@@ -123,3 +124,15 @@ export const okResponse = (): { status: number; headers: { get(n: string): strin
 
 export const tooMany = (retryAfter: string | null): { status: number; headers: { get(n: string): string | null } } =>
   ({ status: 429, headers: { get: (h) => (h.toLowerCase() === 'retry-after' ? retryAfter : null) } });
+
+/** A study page with a fixed current chapter; snapshots come from the function you give it. */
+export class FakeStudyPage implements IStudyPage {
+  readonly #current: StudyChapterRef | null;
+  readonly #snapshot: () => StudyChapterSnapshot;
+  constructor(current: StudyChapterRef | null, snapshot: () => StudyChapterSnapshot) {
+    this.#current = current;
+    this.#snapshot = snapshot;
+  }
+  currentChapter(): StudyChapterRef | null { return this.#current; }
+  takeSnapshot(): StudyChapterSnapshot { return this.#snapshot(); }
+}

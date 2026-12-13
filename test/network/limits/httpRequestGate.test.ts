@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { InProcessLock } from '../../../src/abstractions/lock.ts';
-import type { Lock } from '../../../src/abstractions/lock.ts';
+import type { ILock } from '../../../src/abstractions/lock.ts';
 import type { ILocalStorageWithJson } from '../../../src/browser/localStorage.ts';
 import { resolveConfig } from '../../../src/network/limits/config.ts';
 import type { ConfigOverrides } from '../../../src/network/limits/config.ts';
@@ -10,7 +10,7 @@ import { Tripwire } from '../../../src/network/limits/tripwire.ts';
 import { UsageLog } from '../../../src/network/limits/usageLog.ts';
 import { FakeClock, memoryLocalStorage, okResponse, seededRandom, tooMany } from '../../helpers/fakes.ts';
 
-interface Shared { clock?: FakeClock; store?: ILocalStorageWithJson; locks?: Lock }
+interface Shared { clock?: FakeClock; store?: ILocalStorageWithJson; locks?: ILock }
 
 function make(overrides: ConfigOverrides = {}, shared: Shared = {}) {
   const config = resolveConfig(overrides);
@@ -146,9 +146,9 @@ test('usage log records requests and 429s, and persists the important events', a
   await gate.run(async () => okResponse(), { label: 'fetch-pgn' });
   await clock.advance(2_000);
   await assert.rejects(gate.run(async () => tooMany('90')), RateLimitedError);
-  assert.equal(log.counts['http-request'], 2);
-  assert.equal(log.counts['http-429'], 1);
-  assert.equal(new UsageLog({ store }).counts['http-429'], 1);
+  assert.equal(log.summary().counts['http-request'], 2);
+  assert.equal(log.summary().counts['http-429'], 1);
+  assert.equal(new UsageLog({ store }).summary().counts['http-429'], 1);
 });
 
 test('Retry-After parsing: seconds, HTTP date, junk, and a one-hour clamp', () => {

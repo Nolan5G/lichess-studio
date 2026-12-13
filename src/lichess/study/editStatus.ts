@@ -7,6 +7,8 @@
 //    Priority (highest first):  stopped  >  rescued  >  offline  >  waiting  >  ok
 //    A tripwire cooldown alone is not alarming, so the banner stays quiet for it.
 
+import { WebSocketReadyState } from '../../browser/webSocketReadyState.ts';
+
 export type SyncState = 'ok' | 'cooldown' | 'stopped';
 
 export type StatusAction = 'resume' | 'copyPgn' | 'downloadPgn' | 'dismiss';
@@ -32,11 +34,9 @@ export interface StatusInput
     tripwire?: { state: SyncState };
 }
 
-const OPEN = 1;
-
 const plural = (n: number, word: string): string => `${n} ${word}${n === 1 ? '' : 's'}`;
 
-export function computeStatus({ online = true, webSocketReadyState = OPEN, unconfirmed = 0, rescues = [], tripwire = { state: 'ok' } }: StatusInput): Status
+export function computeStatus({ online = true, webSocketReadyState = WebSocketReadyState.Open, unconfirmed = 0, rescues = [], tripwire = { state: 'ok' } }: StatusInput): Status
 {
     if (tripwire.state === 'stopped')
     {
@@ -60,7 +60,7 @@ export function computeStatus({ online = true, webSocketReadyState = OPEN, uncon
         };
     }
 
-    if (!online || webSocketReadyState !== OPEN)
+    if (!online || webSocketReadyState !== WebSocketReadyState.Open)
     {
         return {
             level: 'warn',

@@ -18,8 +18,12 @@
 import { EDIT_KINDS, asEchoData, asEditData, chapterOf, isEditKindName } from './editProtocol.ts'
 import type { EditData, EditKind, EditKindName, Sri } from './editProtocol.ts'
 import type { IIndexedDB } from '../../browser/indexedDB.ts';
+import { JsonRecordStore } from '../../browser/jsonRecordStore.ts';
 import { flattenWebSocketMessages } from '../../browser/webSocketMessage.ts';
 import type { WebSocketMessage } from '../../browser/webSocketMessage.ts';
+import { WebSocketReadyState } from '../../browser/webSocketReadyState.ts';
+import type { StudyChapterRef } from './webPageModels.ts';
+import { isDictionary } from '../../common/dictionary.ts';
 
 export type StudyEditStatus =
     'pending' | 'unsent' | 'confirmed' | 'abandoned';
@@ -48,6 +52,75 @@ export interface StudyEditJournalIncomingResult
     signals: StudyEditJournalSignal[];
 }
 
+/**
+ *  Where and when the page sent an edit.
+ */
+export interface StudyEditSentContext
+{
+    studyId: string;
+    now: number;
+    readyState: number;
+}
+
+/**
+ *  Where and when a server message arrived.
+ */
+export interface StudyEditIncomingContext
+{
+    studyId: string;
+    sri: Sri | null;
+    now: number;
+}
+
+export interface StudyEditAtRiskQuery extends StudyChapterRef
+{
+    now: number;
+    graceMs?: number;
+}
+
+/**
+ *  Narrows a count to one study and/or chapter;  an omitted field matches everything.
+ */
+export interface StudyEditChapterFilter
+{
+    studyId?: string;
+    chapterId?: string;
+}
+
+/**
+ *  Specifies the persistent record of edits (see `StudyEditJournal`).
+ */
+export interface IStudyEditJournal
+{
+    /**
+     *  The last storage failure, kept for inspection.  Storage failures never throw into callers.
+     */
+    readonly lastError: unknown;
+
+    init(): Promise<void>;
+    flush(): Promise<void>;
+
+    /**
+     *  Called for every message the page sends.
+     *
+     *  @Returns  The new entry, or null if it is not an edit we track.
+     */
+    recordSent(message: WebSocketMessage, context: StudyEditSentContext): StudyEditJournalEntry | null;
+
+    /**
+     *  Called for every message the server sends.
+     */
+    recordIncoming(message: WebSocketMessage, context: StudyEditIncomingContext): StudyEditJournalIncomingResult;
+
+    all(): StudyEditJournalEntry[];
+    get(seq: number): StudyEditJournalEntry | null;
+    statusOf(seq: number): StudyEditStatus | 'gone';
+    atRisk(query: StudyEditAtRiskQuery): StudyEditJournalEntry[];
+    unconfirmedCount(filter?: StudyEditChapterFilter): number;
+    abandon(chapter: StudyChapterRef): void;
+    prune(now: number): Promise<void>;
+}
+
 interface StudyEditJournalConfig
 {
     graceMs: number;
@@ -55,76 +128,78 @@ interface StudyEditJournalConfig
     maxEntries: number;
 }
 
-const OPEN = 1;
-
-const key = (seq: number): string => `j:${String(seq).padStart(9, '0')}`;
+/**
+ *  The storage id of an entry, zero-padded so keys sort in sequence order.
+ */
+const idOf = (seq: number): string => String(seq).padStart(9, '0');
 
 const isOpenStatus = (s: StudyEditStatus): boolean => s === 'pending' || s === 'unsent';
 
 const isDoneStatus = (s: StudyEditStatus): boolean => s === 'confirmed' || s === 'abandoned';
 
-export class StudyEditJournal
-{
-    #storage: IIndexedDB;
-    #config: StudyEditJournalConfig;
-    #entries = new Map<number, StudyEditJournalEntry>();
-    #seq = 0;
-    #writes = new Set<Promise<void>>();
+const STATUSES: ReadonlySet<unknown> = new Set<StudyEditStatus>(['pending', 'unsent', 'confirmed', 'abandoned']);
 
-    lastError: unknown = null;
+export function isStudyEditStatus(value: unknown): value is StudyEditStatus
+{
+    return STATUSES.has(value);
+}
+
+/**
+ *  Determines whether a value read back from storage is a well-formed journal entry.
+ */
+export function isStudyEditJournalEntry(value: unknown): value is StudyEditJournalEntry
+{
+    return isDictionary(value)
+        && typeof value.seq === 'number'
+        && typeof value.studyId === 'string'
+        && (value.chapterId === null || typeof value.chapterId === 'string')
+        && typeof value.type === 'string' && isEditKindName(value.type)
+        && isDictionary(value.data)
+        && typeof value.sentAt === 'number'
+        && typeof value.readyState === 'number'
+        && typeof value.label === 'string'
+        && isStudyEditStatus(value.status)
+        && (value.confirmedAt === undefined || typeof value.confirmedAt === 'number');
+}
+
+export class StudyEditJournal implements IStudyEditJournal
+{
+    private readonly _store: JsonRecordStore<StudyEditJournalEntry>;
+    private readonly _config: StudyEditJournalConfig;
+    private readonly _entries = new Map<number, StudyEditJournalEntry>();
+    private _seq = 0;
+
+    public lastError: unknown = null;
 
     constructor(storage: IIndexedDB, config?: Partial<StudyEditJournalConfig>)
     {
-        this.#storage = storage;
-        this.#config = { graceMs: 10_000, keepConfirmedMs: 600_000, maxEntries: 2_000, ...config };
+        this._store = new JsonRecordStore({
+            storage,
+            prefix: 'j:',
+            isRecord: isStudyEditJournalEntry,
+            onError: (error) => { this.lastError = error; },
+        });
+        this._config = { graceMs: 10_000, keepConfirmedMs: 600_000, maxEntries: 2_000, ...config };
     }
 
-    async init(): Promise<void>
+    public async init(): Promise<void>
     {
-        for (const key of await this.#storage.keys('j:'))
+        for (const entry of await this._store.loadAll())
         {
-            const rawValue = await this.#storage.get(key);
+            this._entries.set(entry.seq, entry);
 
-            if (!rawValue)
-            {
-                continue;
-            }
-
-            try
-            {
-                const entry = JSON.parse(rawValue) as StudyEditJournalEntry;
-
-                this.#entries.set(entry.seq, entry);
-
-                this.#seq = Math.max(this.#seq, entry.seq);
-            }
-            catch
-            {
-                // Skip a corrupt entry.
-            }
+            this._seq = Math.max(this._seq, entry.seq);
         }
     }
 
-    #persist(entry: StudyEditJournalEntry): void
+    private persist(entry: StudyEditJournalEntry): void
     {
-        const p: Promise<void> = this.#storage
-            .set(
-                key(entry.seq),
-                JSON.stringify(entry),
-            )
-            .catch(
-                (error: unknown) => { this.lastError = error }
-            )
-            .finally(
-                () => { this.#writes.delete(p); }
-            );
-
-        this.#writes.add(p);
+        this._store.save(idOf(entry.seq), entry);
     }
 
-    async flush(): Promise<void>
+    public async flush(): Promise<void>
     {
-        await Promise.all([...this.#writes]);
+        await this._store.flush();
     }
 
     /**
@@ -132,7 +207,7 @@ export class StudyEditJournal
      *
      *  @Returns  The new entry, or null if it is not an edit we track.
      */
-    recordSent(message: WebSocketMessage, { studyId, now, readyState }: { studyId: string; now: number; readyState: number }): StudyEditJournalEntry | null
+    public recordSent(message: WebSocketMessage, { studyId, now, readyState }: StudyEditSentContext): StudyEditJournalEntry | null
     {
         if (!isEditKindName(message.typeName))
         {
@@ -146,7 +221,7 @@ export class StudyEditJournal
 
         const entry: StudyEditJournalEntry =
         {
-            seq: ++this.#seq,
+            seq: ++this._seq,
             studyId,
             chapterId: chapterOf(data),
             type: message.typeName,
@@ -154,12 +229,12 @@ export class StudyEditJournal
             sentAt: now,
             readyState,
             label: kind.label(data),
-            status: readyState === OPEN ? 'pending' : 'unsent',
+            status: readyState === WebSocketReadyState.Open ? 'pending' : 'unsent',
         };
 
-        this.#entries.set(entry.seq, entry);
-        this.#persist(entry);
-        this.#trim();
+        this._entries.set(entry.seq, entry);
+        this.persist(entry);
+        this.trim();
 
         return entry;
     }
@@ -170,7 +245,7 @@ export class StudyEditJournal
      *  Confirms the oldest matching pending edit, and reports the signals we care about.
      *  A 'reload' signal means the server is about to make the page replace its tree.
      */
-    recordIncoming(message: WebSocketMessage, { studyId, sri, now }: { studyId: string; sri: Sri | null; now: number }): StudyEditJournalIncomingResult
+    public recordIncoming(message: WebSocketMessage, { studyId, sri, now }: StudyEditIncomingContext): StudyEditJournalIncomingResult
     {
         const result: StudyEditJournalIncomingResult = { confirmed: [], signals: [] };
 
@@ -205,7 +280,7 @@ export class StudyEditJournal
                 entry.status = 'confirmed';
                 entry.confirmedAt = now;
 
-                this.#persist(entry);
+                this.persist(entry);
 
                 result.confirmed.push(entry);
 
@@ -216,22 +291,22 @@ export class StudyEditJournal
         return result;
     }
 
-    all(): StudyEditJournalEntry[]
+    public all(): StudyEditJournalEntry[]
     {
-        return [...this.#entries.values()].sort((a, b) => a.seq - b.seq);
+        return [...this._entries.values()].sort((a, b) => a.seq - b.seq);
     }
 
-    get(seq: number): StudyEditJournalEntry | null
+    public get(seq: number): StudyEditJournalEntry | null
     {
-        return this.#entries.get(seq) ?? null;
+        return this._entries.get(seq) ?? null;
     }
 
-    statusOf(seq: number): StudyEditStatus | 'gone'
+    public statusOf(seq: number): StudyEditStatus | 'gone'
     {
-        return this.#entries.get(seq)?.status ?? 'gone';
+        return this._entries.get(seq)?.status ?? 'gone';
     }
 
-    atRisk({ studyId, chapterId, now, graceMs = this.#config.graceMs }: { studyId: string; chapterId: string; now: number; graceMs?: number }): StudyEditJournalEntry[]
+    public atRisk({ studyId, chapterId, now, graceMs = this._config.graceMs }: StudyEditAtRiskQuery): StudyEditJournalEntry[]
     {
         return this.all().filter((e) =>
             e.studyId === studyId
@@ -239,7 +314,7 @@ export class StudyEditJournal
             && (e.status === 'unsent' || (e.status === 'pending' && now - e.sentAt >= graceMs)));
     }
 
-    unconfirmedCount({ studyId, chapterId }: { studyId?: string; chapterId?: string } = {}): number
+    public unconfirmedCount({ studyId, chapterId }: StudyEditChapterFilter = {}): number
     {
         return this.all().filter((e) =>
             isOpenStatus(e.status)
@@ -247,47 +322,47 @@ export class StudyEditJournal
             && (chapterId === undefined || e.chapterId === chapterId)).length;
     }
 
-    abandon({ studyId, chapterId }: { studyId: string; chapterId: string }): void
+    public abandon({ studyId, chapterId }: StudyChapterRef): void
     {
-        for (const e of this.#entries.values())
+        for (const e of this._entries.values())
         {
             if (e.studyId === studyId && e.chapterId === chapterId && isOpenStatus(e.status))
             {
                 e.status = 'abandoned';
-                this.#persist(e);
+                this.persist(e);
             }
         }
     }
 
-    async prune(now: number): Promise<void>
+    public async prune(now: number): Promise<void>
     {
-        for (const e of [...this.#entries.values()])
+        for (const e of [...this._entries.values()])
         {
             const doneAt = e.confirmedAt ?? e.sentAt;
 
-            if (isDoneStatus(e.status) && now - doneAt > this.#config.keepConfirmedMs)
+            if (isDoneStatus(e.status) && now - doneAt > this._config.keepConfirmedMs)
             {
-                this.#entries.delete(e.seq);
+                this._entries.delete(e.seq);
 
-                await this.#storage.delete(key(e.seq)).catch((error: unknown) => { this.lastError = error; });
+                await this._store.delete(idOf(e.seq));
             }
         }
     }
 
-    #trim(): void
+    private trim(): void
     {
-        if (this.#entries.size <= this.#config.maxEntries)
+        if (this._entries.size <= this._config.maxEntries)
         {
             return;
         }
 
         const done = this.all().filter((e) => isDoneStatus(e.status));
 
-        for (const e of done.slice(0, this.#entries.size - this.#config.maxEntries))
+        for (const e of done.slice(0, this._entries.size - this._config.maxEntries))
         {
-            this.#entries.delete(e.seq);
+            this._entries.delete(e.seq);
 
-            this.#storage.delete(key(e.seq)).catch(() => {});
+            void this._store.delete(idOf(e.seq));
         }
     }
 }

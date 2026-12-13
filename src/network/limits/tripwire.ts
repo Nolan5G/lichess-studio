@@ -16,8 +16,9 @@
 //
 
 import type { TripwireLimits } from './config.ts';
-import type { UsageRecorder } from '../../abstractions/usageRecorder.ts';
+import type { IUsageRecorder } from '../../abstractions/usageRecorder.ts';
 import type { ILocalStorageWithJson } from '../../browser/localStorage.ts';
+import type { TripCooldown, TripStatus, TripStopped } from './tripwireStatus.ts';
 
 const KEY = 'lsn:tripwire:v1';
 
@@ -28,57 +29,71 @@ interface TripState
     stopped: boolean
 }
 
-export interface TripStatus
+/**
+ *  Specifies the shared "fail closed" switch (see `Tripwire`).
+ */
+export interface ITripwire
 {
-    state: 'ok' | 'cooldown' | 'stopped';
-    until: number;
-    trips: number
+    /**
+     *  Records a 429 / forced disconnect.  Always leaves the tripwire in a cooldown, or stopped.
+     */
+    trip(kind: string, now: number, options?: { cooldownMs?: number }): TripCooldown | TripStopped;
+    status(now: number): TripStatus;
+
+    /**
+     *  1 normally;  reduced while a recent trip is remembered.  Gaps are divided by this.
+     */
+    rateFactor(now: number): number;
+
+    resume(now: number): TripStatus;
 }
 
-export class Tripwire
+export class Tripwire implements ITripwire
 {
-    #store: ILocalStorageWithJson;
-    #cfg: TripwireLimits;
-    #log: UsageRecorder | null;
+    private readonly _store: ILocalStorageWithJson;
+    private readonly _cfg: TripwireLimits;
+    private readonly _log: IUsageRecorder | null;
 
-    constructor({ store, config, log = null }: { store: ILocalStorageWithJson; config: { tripwire: TripwireLimits }; log?: UsageRecorder | null })
+    constructor({ store, config, log = null }: { store: ILocalStorageWithJson; config: { tripwire: TripwireLimits }; log?: IUsageRecorder | null })
     {
-        this.#store = store;
-        this.#cfg = config.tripwire;
-        this.#log = log;
+        this._store = store;
+        this._cfg = config.tripwire;
+        this._log = log;
     }
 
-    #load(now: number): TripState
+    private load(now: number): TripState
     {
-        const s = this.#store.readJson<TripState>(KEY, { trips: [], cooldownUntil: 0, stopped: false });
+        const s = this._store.readJson<TripState>(KEY, { trips: [], cooldownUntil: 0, stopped: false });
 
-        s.trips = s.trips.filter((t) => now - t.at < this.#cfg.repeatWindowMs);
+        s.trips = s.trips.filter((t) => now - t.at < this._cfg.repeatWindowMs);
 
         return s;
     }
 
-    trip(kind: string, now: number, { cooldownMs = 0 }: { cooldownMs?: number } = {}): TripStatus
+    public trip(kind: string, now: number, { cooldownMs = 0 }: { cooldownMs?: number } = {}): TripCooldown | TripStopped
     {
-        const s = this.#load(now);
+        const s = this.load(now);
 
         s.trips.push({ at: now, kind });
-        s.cooldownUntil = Math.max(s.cooldownUntil, now + Math.max(this.#cfg.cooldownMs, cooldownMs));
+        s.cooldownUntil = Math.max(s.cooldownUntil, now + Math.max(this._cfg.cooldownMs, cooldownMs));
 
-        if (s.trips.length >= this.#cfg.stopAfterTrips)
+        if (s.trips.length >= this._cfg.stopAfterTrips)
         {
             s.stopped = true;
         }
 
-        this.#store.writeJson(KEY, s);
+        this._store.writeJson(KEY, s);
 
-        this.#log?.record('trip', now, { kind, stopped: s.stopped });
+        this._log?.record('trip', now, { kind, stopped: s.stopped });
 
-        return this.status(now);
+        return s.stopped
+            ? { state: 'stopped', until: s.cooldownUntil, trips: s.trips.length }
+            : { state: 'cooldown', until: s.cooldownUntil, trips: s.trips.length };
     }
 
-    status(now: number): TripStatus
+    public status(now: number): TripStatus
     {
-        const s = this.#load(now);
+        const s = this.load(now);
 
         if (s.stopped)
         {
@@ -90,22 +105,22 @@ export class Tripwire
             return { state: 'cooldown', until: s.cooldownUntil, trips: s.trips.length };
         }
 
-        return { state: 'ok', until: 0, trips: s.trips.length };
+        return { state: 'ok', trips: s.trips.length };
     }
 
     /** 1 normally; reduced while a recent trip is remembered. Gaps are divided by this. */
-    rateFactor(now: number): number
+    public rateFactor(now: number): number
     {
-        return this.#load(now).trips.length > 0 ? this.#cfg.rateFactorAfterTrip : 1;
+        return this.load(now).trips.length > 0 ? this._cfg.rateFactorAfterTrip : 1;
     }
 
-    resume(now: number): TripStatus
+    public resume(now: number): TripStatus
     {
-        const s = this.#load(now);
+        const s = this.load(now);
 
         s.stopped = false;
 
-        this.#store.writeJson(KEY, s);
+        this._store.writeJson(KEY, s);
 
         return this.status(now);
     }

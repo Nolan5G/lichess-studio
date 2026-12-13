@@ -3,6 +3,9 @@
 //====================================================================================================
 //
 
+import type { IDisposable } from '../abstractions/disposable.ts';
+import { WebSocketReadyState } from '../browser/webSocketReadyState.ts';
+
 export interface WatchedLichessWebSocketSend
 {
     url: string;
@@ -28,7 +31,7 @@ export interface WatchedLichessWebSocketClose
     code: number;
 }
 
-export interface LichessWebSocketHandlers
+export interface ILichessWebSocketHandlers
 {
     onSend(e: WatchedLichessWebSocketSend): void;
     onOpen(e: WatchedLichessWebSocketOpen): void;
@@ -51,60 +54,53 @@ type LichessWebSocketEvent =
 
 const MAX_BUFFER_SIZE = 500;
 
-/**
- *  `WebSocket.OPEN`, spelled out so this file does not depend on the global WebSocket.
- */
-const OPEN = 1;
-
-export interface ILichessWebSocketWatcher
+export interface ILichessWebSocketWatcher extends IDisposable
 {
     install(): void;
 
     /**
      * Begins delivering socket events (buffered ones first, in order).
      */
-    start(handlers: LichessWebSocketHandlers): void;
-
-    uninstall(): void;
+    start(handlers: ILichessWebSocketHandlers): void;
 }
 
 export class LichessWebSocketWatcher implements ILichessWebSocketWatcher
 {
-    #webSocketClass: typeof WebSocket;
-    readonly #filter: (url: string) => boolean;
-    readonly #onError: (error: unknown) => void;
-    #originalSendPrototype: WebSocket['send'] | null = null;
-    #watchedSockets = new WeakSet<WebSocket>();
-    #buffer: LichessWebSocketEvent[] = [];
-    #handlers: LichessWebSocketHandlers | null = null;
+    private readonly _webSocketClass: typeof WebSocket;
+    private readonly _filter: (url: string) => boolean;
+    private readonly _onError: (error: unknown) => void;
+    private _originalSendPrototype: WebSocket['send'] | null = null;
+    private readonly _watchedSockets = new WeakSet<WebSocket>();
+    private readonly _buffer: LichessWebSocketEvent[] = [];
+    private _handlers: ILichessWebSocketHandlers | null = null;
 
     constructor({ webSocketClass, filter, onError }: LichessWebSocketWatcherOptions)
     {
-        this.#webSocketClass = webSocketClass;
-        this.#filter = filter;
-        this.#onError = onError;
+        this._webSocketClass = webSocketClass;
+        this._filter = filter;
+        this._onError = onError;
     }
 
     /**
      *  Hooks into `WebSocket.prototype.send`, which is safe to call twice.
      */
-    install(): void
+    public install(): void
     {
-        if (this.#originalSendPrototype)
+        if (this._originalSendPrototype)
         {
             return;
         }
 
-        const prototype = this.#webSocketClass.prototype;
+        const prototype = this._webSocketClass.prototype;
         const original = prototype.send;
 
-        this.#originalSendPrototype = original;
+        this._originalSendPrototype = original;
 
         const watcher = this;
 
         prototype.send = function patchedSend(this: WebSocket, data)
         {
-            watcher.#observeSend(this, data);
+            watcher.observeSend(this, data);
             original.call(this, data);
         };
     }
@@ -112,96 +108,99 @@ export class LichessWebSocketWatcher implements ILichessWebSocketWatcher
     /**
      *  Delivers buffered events, then live ones.
      */
-    start(handlers: LichessWebSocketHandlers): void
+    public start(handlers: ILichessWebSocketHandlers): void
     {
-        this.#handlers = handlers;
+        this._handlers = handlers;
 
-        for (const event of this.#buffer.splice(0))
+        for (const event of this._buffer.splice(0))
         {
-            this.#dispatch(handlers, event);
+            this.dispatch(handlers, event);
         }
     }
 
-    uninstall(): void
+    /**
+     *  Restores `WebSocket.prototype.send` and drops any handlers and buffered events.
+     */
+    public dispose(): void
     {
-        if (!this.#originalSendPrototype)
+        if (!this._originalSendPrototype)
         {
             return;
         }
 
-        this.#webSocketClass.prototype.send = this.#originalSendPrototype;
-        this.#originalSendPrototype = null;
-        this.#handlers = null;
-        this.#buffer.length = 0;
+        this._webSocketClass.prototype.send = this._originalSendPrototype;
+        this._originalSendPrototype = null;
+        this._handlers = null;
+        this._buffer.length = 0;
     }
 
-    #observeSend(socket: WebSocket, data: Parameters<WebSocket['send']>[0])
+    private observeSend(socket: WebSocket, data: Parameters<WebSocket['send']>[0])
     {
         try
         {
-            this.#watch(socket);
+            this.watch(socket);
 
-            if(this.#filter(socket.url))
+            if(this._filter(socket.url))
             {
-                this.#deliver({ kind: 'send', e: { url: socket.url, data, readyState: socket.readyState } });
+                this.deliver({ kind: 'send', e: { url: socket.url, data, readyState: socket.readyState } });
             }
         }
         catch (e)
         {
-            this.#onError(e);
+            this._onError(e);
         }
     }
 
-    #watch(socket: WebSocket): void
+    private watch(socket: WebSocket): void
     {
-        if(this.#watchedSockets.has(socket))
+        if(this._watchedSockets.has(socket))
         {
             return;
         }
 
-        this.#watchedSockets.add(socket);
+        this._watchedSockets.add(socket);
 
-        if(!this.#filter(socket.url))
+        if(!this._filter(socket.url))
         {
             return;
         }
 
-        socket.addEventListener('open', () => this.#deliver({ kind: 'open', e: { url: socket.url, alreadyOpen: false } }));
+        socket.addEventListener('open', () => this.deliver({ kind: 'open', e: { url: socket.url, alreadyOpen: false } }));
 
-        socket.addEventListener('message', (event: MessageEvent) => this.#deliver({ kind: 'message', e: { url: socket.url, data: event.data } }));
+        socket.addEventListener('message', (event: MessageEvent) => this.deliver({ kind: 'message', e: { url: socket.url, data: event.data } }));
 
-        socket.addEventListener('close', (event: CloseEvent) => this.#deliver({ kind: 'close', e: { url: socket.url, code: event.code } }));
+        socket.addEventListener('close', (event: CloseEvent) => this.deliver({ kind: 'close', e: { url: socket.url, code: event.code } }));
 
-        if(socket.readyState === OPEN)
+        if (socket.readyState === WebSocketReadyState.Open)
         {
-            this.#deliver({ kind: 'open', e: { url: socket.url, alreadyOpen: true } });
+            this.deliver({ kind: 'open', e: { url: socket.url, alreadyOpen: true } });
         }
     }
 
-    #deliver(event: LichessWebSocketEvent): void
+    private deliver(event: LichessWebSocketEvent): void
     {
-        if (!this.#originalSendPrototype)
+        if (!this._originalSendPrototype)
         {
             return;
         }
 
-        if (this.#handlers)
+        if (this._handlers)
         {
-            this.#dispatch(this.#handlers, event);
+            this.dispatch(this._handlers, event);
             return;
         }
 
-        this.#buffer.push(event);
+        this._buffer.push(event);
 
         // If the buffer size is exceeded, only keep the newest events.
 
-        if (this.#buffer.length > MAX_BUFFER_SIZE)
+        if (this._buffer.length > MAX_BUFFER_SIZE)
         {
-            this.#buffer.shift();
+            this._buffer.shift();
         }
     }
 
-    #dispatch(handlers: LichessWebSocketHandlers, event: LichessWebSocketEvent)
+    private dispatch(handlers: ILichessWebSocketHandlers, event: LichessWebSocketEvent)
     {
         try
         {
@@ -223,7 +222,7 @@ export class LichessWebSocketWatcher implements ILichessWebSocketWatcher
         }
         catch (e)
         {
-            this.#onError(e);
+            this._onError(e);
         }
     }
 }

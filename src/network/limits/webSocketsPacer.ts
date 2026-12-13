@@ -13,85 +13,99 @@
 
 import type { LimitsConfig, WsLimits } from './config.ts';
 import { jitterMs } from './jitter.ts';
-import type { UsageRecorder } from '../../abstractions/usageRecorder.ts';
-import type { Tripwire } from './tripwire.ts';
+import type { IUsageRecorder } from '../../abstractions/usageRecorder.ts';
+import type { ITripwire } from './tripwire.ts';
+import type { CheckResult } from './pacerCheckResult.ts';
 
-export type CheckReason = 'ok' | 'stopped' | 'cooldown' | 'disconnected' | 'unstable' | 'gap' | 'window';
-
-/** waitMs === null means "until something changes" (reconnect, resume), not "until a known time". */
-export interface CheckResult
+/**
+ *  Specifies the study WebSocket send budget (see `WsPacer`).
+ */
+export interface IWsPacer
 {
-    ok: boolean;
-    waitMs: number | null;
-    reason: CheckReason
+    onOpen(now: number, options?: { alreadyOpen?: boolean }): void;
+    onClose(now: number, code: number): void;
+
+    /**
+     *  The page sent something on its own.  We cannot delay it, but it uses budget and pushes our next send back.
+     */
+    notePageSend(now: number): void;
+
+    check(now: number): CheckResult;
+
+    /**
+     *  Check and, if allowed, reserve the slot immediately so two callers are never both told "go".
+     */
+    tryAcquire(now: number): CheckResult;
+
+    inWindow(now: number): number;
 }
 
-export class WsPacer
+export class WsPacer implements IWsPacer
 {
-    #cfg: WsLimits;
-    #tripwire: Tripwire;
-    #random: () => number;
-    #log: UsageRecorder | null;
-    #sends: number[] = [];   // timestamps of every send on this connection (page + ours)
-    #nextAt = 0;             // earliest time for our next send
-    #connected = false;
-    #openedAt = -Infinity;
+    private readonly _cfg: WsLimits;
+    private readonly _tripwire: ITripwire;
+    private readonly _random: () => number;
+    private readonly _log: IUsageRecorder | null;
+    private readonly _sends: number[] = [];   // timestamps of every send on this connection (page + ours)
+    private _nextAt = 0;             // earliest time for our next send
+    private _connected = false;
+    private _openedAt = -Infinity;
 
     constructor
     (
         { config, tripwire, random = Math.random, log = null }:
-        { config: LimitsConfig; tripwire: Tripwire; random?: () => number; log?: UsageRecorder | null }
+        { config: LimitsConfig; tripwire: ITripwire; random?: () => number; log?: IUsageRecorder | null }
     )
     {
-        this.#cfg = config.ws;
-        this.#tripwire = tripwire;
-        this.#random = random;
-        this.#log = log;
+        this._cfg = config.ws;
+        this._tripwire = tripwire;
+        this._random = random;
+        this._log = log;
     }
 
-    onOpen(now: number, { alreadyOpen = false }: { alreadyOpen?: boolean } = {}): void
+    public onOpen(now: number, { alreadyOpen = false }: { alreadyOpen?: boolean } = {}): void
     {
-        this.#connected = true;
-        this.#openedAt = alreadyOpen ? -Infinity : now;
+        this._connected = true;
+        this._openedAt = alreadyOpen ? -Infinity : now;
     }
 
-    onClose(now: number, code: number): void
+    public onClose(now: number, code: number): void
     {
-        this.#connected = false;
+        this._connected = false;
 
         // the server's "rate limit exceeded" close
 
         if (code === 1008)
         {
-            this.#log?.record('ws-1008', now);
-            this.#tripwire.trip('ws-1008', now);
+            this._log?.record('ws-1008', now);
+            this._tripwire.trip('ws-1008', now);
         }
     }
 
     /** The page sent something on its own. We cannot delay it, but it uses budget and pushes our next send back. */
-    notePageSend(now: number): void
+    public notePageSend(now: number): void
     {
-        this.#sends.push(now);
-        this.#nextAt = Math.max(this.#nextAt, now + this.#gap(now));
-        this.#log?.record('ws-send-page', now);
+        this._sends.push(now);
+        this._nextAt = Math.max(this._nextAt, now + this.gap(now));
+        this._log?.record('ws-send-page', now);
     }
 
-    #gap(now: number): number
+    private gap(now: number): number
     {
-        return this.#cfg.minGapMs / this.#tripwire.rateFactor(now) + jitterMs(this.#cfg, this.#random);
+        return this._cfg.minGapMs / this._tripwire.rateFactor(now) + jitterMs(this._cfg, this._random);
     }
 
-    #prune(now: number): void
+    private prune(now: number): void
     {
-        while (this.#sends.length > 0 && now - (this.#sends[0] ?? now) >= this.#cfg.windowMs)
+        while (this._sends.length > 0 && now - (this._sends[0] ?? now) >= this._cfg.windowMs)
         {
-            this.#sends.shift();
+            this._sends.shift();
         }
     }
 
-    check(now: number): CheckResult
+    public check(now: number): CheckResult
     {
-        const t = this.#tripwire.status(now);
+        const t = this._tripwire.status(now);
 
         if (t.state === 'stopped')
         {
@@ -103,55 +117,55 @@ export class WsPacer
             return { ok: false, waitMs: t.until - now, reason: 'cooldown' };
         }
 
-        if (!this.#connected)
+        if (!this._connected)
         {
             return { ok: false, waitMs: null, reason: 'disconnected' };
         }
 
-        const stableAt = this.#openedAt + this.#cfg.stableAfterOpenMs;
+        const stableAt = this._openedAt + this._cfg.stableAfterOpenMs;
 
         if (now < stableAt)
         {
             return { ok: false, waitMs: stableAt - now, reason: 'unstable' };
         }
 
-        if (now < this.#nextAt)
+        if (now < this._nextAt)
         {
-            return { ok: false, waitMs: this.#nextAt - now, reason: 'gap' };
+            return { ok: false, waitMs: this._nextAt - now, reason: 'gap' };
         }
 
-        this.#prune(now);
+        this.prune(now);
 
-        const ceiling = Math.max(1, Math.floor(this.#cfg.ourMaxInWindow * this.#tripwire.rateFactor(now)));
+        const ceiling = Math.max(1, Math.floor(this._cfg.ourMaxInWindow * this._tripwire.rateFactor(now)));
 
-        if (this.#sends.length >= ceiling)
+        if (this._sends.length >= ceiling)
         {
-            const mustExpire = this.#sends[this.#sends.length - ceiling] ?? now;
-            return { ok: false, waitMs: mustExpire + this.#cfg.windowMs - now, reason: 'window' };
+            const mustExpire = this._sends[this._sends.length - ceiling] ?? now;
+            return { ok: false, waitMs: mustExpire + this._cfg.windowMs - now, reason: 'window' };
         }
 
         return { ok: true, waitMs: 0, reason: 'ok' };
     }
 
     /** Check and, if allowed, reserve the slot immediately so two callers are never both told "go". */
-    tryAcquire(now: number): CheckResult
+    public tryAcquire(now: number): CheckResult
     {
         const c = this.check(now);
 
         if (c.ok)
         {
-            this.#sends.push(now);
-            this.#nextAt = now + this.#gap(now);
-            this.#log?.record('ws-send-ours', now);
+            this._sends.push(now);
+            this._nextAt = now + this.gap(now);
+            this._log?.record('ws-send-ours', now);
         }
 
         return c;
     }
 
-    inWindow(now: number): number
+    public inWindow(now: number): number
     {
-        this.#prune(now);
+        this.prune(now);
 
-        return this.#sends.length;
+        return this._sends.length;
     }
 }
