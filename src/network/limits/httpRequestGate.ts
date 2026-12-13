@@ -10,7 +10,7 @@ import { jitterMs } from './jitter.ts';
 import type { Clock } from '../../abstractions/clock.ts';
 import type { Lock } from '../../abstractions/lock.ts';
 import type { UsageRecorder } from '../../abstractions/usageRecorder.ts';
-import type { Tripwire } from './tripwire.ts';
+import type { ITripwire } from './tripwire.ts';
 import type { ILocalStorageWithJson } from '../../browser/localStorage.ts';
 
 const KEY = 'lsn:http:v1';
@@ -93,7 +93,7 @@ interface HttpState
 export class HttpGate
 {
     #cfg: HttpLimits;
-    #tripwire: Tripwire;
+    readonly #tripwire: ITripwire;
     #store: ILocalStorageWithJson;
     #locks: Lock;
     #clock: Clock;
@@ -105,7 +105,7 @@ export class HttpGate
         { config, tripwire, store, locks, clock, random = Math.random, log = null }:
         {
             config: LimitsConfig;
-            tripwire: Tripwire;
+            tripwire: ITripwire;
             store: ILocalStorageWithJson;
             locks: Lock;
             clock: Clock;

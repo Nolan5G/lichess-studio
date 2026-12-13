@@ -19,8 +19,9 @@
 //
 //    Nothing here sends anything to Lichess; it only saves locally.
 
+import type { Clock } from '../../abstractions/clock.ts'
 import type { IIndexedDB } from '../../browser/indexedDB.ts'
-import type { StudyEditJournal, StudyEditStatus } from './editJournal.ts'
+import type { IStudyEditJournal, StudyEditStatus } from './editJournal.ts'
 import type { IStudyChapterCurrent, IStudyCurrentChapterSnapshot, IStudyPage } from './webPageModels.ts'
 
 export type CaptureReason = 'at-risk' | 'server-reload' | 'reload';
@@ -59,6 +60,32 @@ export interface CaptureRequest extends IStudyChapterCurrent
     force?: boolean;
 }
 
+/**
+ *  Specifies the keeper of rescue copies (see `StudyEditGuard`).
+ */
+export interface IStudyEditGuard
+{
+    init(): Promise<void>;
+    flush(): Promise<void>;
+
+    /**
+     *  Saves a rescue copy of a chapter if any of its edits are at risk.
+     */
+    capture(request: CaptureRequest): RescueRecord | null;
+
+    /**
+     *  Call every ~2 seconds.
+     */
+    tick(): void;
+
+    /**
+     *  Every rescue record, newest first.
+     */
+    rescues(): RescueRecord[];
+
+    dismiss(key: string): void;
+}
+
 interface EditGuardConfig
 {
     graceMs: number;
@@ -68,33 +95,33 @@ interface EditGuardConfig
 
 export interface StudyEditGuardOptions
 {
-    journal: StudyEditJournal;
+    journal: IStudyEditJournal;
     storage: IIndexedDB;
     page: IStudyPage;
-    now?: () => number;
+    clock: Clock;
     config?: Partial<EditGuardConfig>;
     onChange?: () => void;
 }
 
 const KEY_PREFIX = 'rescue:';
 
-export class StudyEditGuard
+export class StudyEditGuard implements IStudyEditGuard
 {
-    #journal: StudyEditJournal;
+    readonly #journal: IStudyEditJournal;
     #storage: IIndexedDB;
-    #page: IStudyPage;
-    #now: () => number;
+    readonly #page: IStudyPage;
+    readonly #clock: Clock;
     #config: EditGuardConfig;
     #onChange: () => void;
     #rescues = new Map<string, RescueRecord>();
     #writes = new Set<Promise<void>>();
 
-    constructor({ journal, storage, page, now = Date.now, config = {}, onChange = () => {} }: StudyEditGuardOptions)
+    constructor({ journal, storage, page, clock, config = {}, onChange = () => {} }: StudyEditGuardOptions)
     {
         this.#journal = journal;
         this.#storage = storage;
         this.#page = page;
-        this.#now = now;
+        this.#clock = clock;
         this.#onChange = onChange;
         this.#config = { graceMs: 10_000, reloadGraceMs: 2_000, maxRescues: 20, ...config };
     }
@@ -145,7 +172,7 @@ export class StudyEditGuard
      */
     capture({ studyId, chapterId, reason, force = false }: CaptureRequest): RescueRecord | null
     {
-        const now = this.#now();
+        const now = this.#clock.now();
         const graceMs = reason === 'at-risk' ? this.#config.graceMs : this.#config.reloadGraceMs;
         const risky = this.#journal.atRisk({ studyId, chapterId, now, graceMs });
 

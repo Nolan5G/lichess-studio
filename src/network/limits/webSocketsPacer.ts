@@ -14,7 +14,7 @@
 import type { LimitsConfig, WsLimits } from './config.ts';
 import { jitterMs } from './jitter.ts';
 import type { UsageRecorder } from '../../abstractions/usageRecorder.ts';
-import type { Tripwire } from './tripwire.ts';
+import type { ITripwire } from './tripwire.ts';
 
 export type CheckReason = 'ok' | 'stopped' | 'cooldown' | 'disconnected' | 'unstable' | 'gap' | 'window';
 
@@ -26,10 +26,33 @@ export interface CheckResult
     reason: CheckReason
 }
 
-export class WsPacer
+/**
+ *  Specifies the study WebSocket send budget (see `WsPacer`).
+ */
+export interface IWsPacer
+{
+    onOpen(now: number, options?: { alreadyOpen?: boolean }): void;
+    onClose(now: number, code: number): void;
+
+    /**
+     *  The page sent something on its own.  We cannot delay it, but it uses budget and pushes our next send back.
+     */
+    notePageSend(now: number): void;
+
+    check(now: number): CheckResult;
+
+    /**
+     *  Check and, if allowed, reserve the slot immediately so two callers are never both told "go".
+     */
+    tryAcquire(now: number): CheckResult;
+
+    inWindow(now: number): number;
+}
+
+export class WsPacer implements IWsPacer
 {
     #cfg: WsLimits;
-    #tripwire: Tripwire;
+    readonly #tripwire: ITripwire;
     #random: () => number;
     #log: UsageRecorder | null;
     #sends: number[] = [];   // timestamps of every send on this connection (page + ours)
@@ -40,7 +63,7 @@ export class WsPacer
     constructor
     (
         { config, tripwire, random = Math.random, log = null }:
-        { config: LimitsConfig; tripwire: Tripwire; random?: () => number; log?: UsageRecorder | null }
+        { config: LimitsConfig; tripwire: ITripwire; random?: () => number; log?: UsageRecorder | null }
     )
     {
         this.#cfg = config.ws;

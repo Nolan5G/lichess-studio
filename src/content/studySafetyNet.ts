@@ -8,15 +8,16 @@
 //    It never touches the browser itself (see `safetyNetRuntime.ts` for that).
 //
 
+import type { Clock } from '../abstractions/clock.ts';
 import { parseWebSocketMessage } from '../browser/webSocketMessage.ts';
-import type { RescueRecord, StudyEditGuard } from '../lichess/study/editGuard.ts';
-import type { StudyEditJournal } from '../lichess/study/editJournal.ts';
+import type { IStudyEditGuard, RescueRecord } from '../lichess/study/editGuard.ts';
+import type { IStudyEditJournal } from '../lichess/study/editJournal.ts';
 import { sriFromUrl, studyIdFromUrl } from '../lichess/study/editProtocol.ts';
 import { computeStatus } from '../lichess/study/editStatus.ts';
 import type { Status } from '../lichess/study/editStatus.ts';
 import type { IStudyPage } from '../lichess/study/webPageModels.ts';
-import type { TripStatus, Tripwire } from '../network/limits/tripwire.ts';
-import type { WsPacer } from '../network/limits/webSocketsPacer.ts';
+import type { ITripwire, TripStatus } from '../network/limits/tripwire.ts';
+import type { IWsPacer } from '../network/limits/webSocketsPacer.ts';
 import type {
     LichessWebSocketHandlers,
     WatchedLichessWebSocketClose,
@@ -30,33 +31,33 @@ const CLOSED = 3;
 
 export interface StudySafetyNetOptions
 {
-    journal: StudyEditJournal;
-    guard: StudyEditGuard;
-    pacer: WsPacer;
-    tripwire: Tripwire;
+    journal: IStudyEditJournal;
+    guard: IStudyEditGuard;
+    pacer: IWsPacer;
+    tripwire: ITripwire;
     page: IStudyPage;
-    now?: () => number;
+    clock: Clock;
     getOnline?: () => boolean;
 }
 
 export class StudySafetyNet implements LichessWebSocketHandlers
 {
-    #journal: StudyEditJournal;
-    #guard: StudyEditGuard;
-    #pacer: WsPacer;
-    #tripwire: Tripwire;
-    #now: () => number;
-    #getOnline: () => boolean;
-    #page: IStudyPage;
+    readonly #journal: IStudyEditJournal;
+    readonly #guard: IStudyEditGuard;
+    readonly #pacer: IWsPacer;
+    readonly #tripwire: ITripwire;
+    readonly #clock: Clock;
+    readonly #getOnline: () => boolean;
+    readonly #page: IStudyPage;
     #socket: { readyState: number; url: string | null } = { readyState: OPEN, url: null };
 
-    constructor({ journal, guard, pacer, tripwire, page, now = Date.now, getOnline = () => true }: StudySafetyNetOptions)
+    constructor({ journal, guard, pacer, tripwire, page, clock, getOnline = () => true }: StudySafetyNetOptions)
     {
         this.#journal = journal;
         this.#guard = guard;
         this.#pacer = pacer;
         this.#tripwire = tripwire;
-        this.#now = now;
+        this.#clock = clock;
         this.#getOnline = getOnline;
         this.#page = page;
     }
@@ -75,13 +76,13 @@ export class StudySafetyNet implements LichessWebSocketHandlers
         // already-open is almost always brand new.  Treating it as fresh is the conservative choice:
         // at worst it costs one stability wait.
 
-        this.#pacer.onOpen(this.#now());
+        this.#pacer.onOpen(this.#clock.now());
     };
 
     onClose = ({ code }: WatchedLichessWebSocketClose): void =>
     {
         this.#socket = { ...this.#socket, readyState: CLOSED };
-        this.#pacer.onClose(this.#now(), code);
+        this.#pacer.onClose(this.#clock.now(), code);
     };
 
     onSend = ({ url, data, readyState }: WatchedLichessWebSocketSend): void =>
@@ -95,7 +96,7 @@ export class StudySafetyNet implements LichessWebSocketHandlers
             return;
         }
 
-        const now = this.#now();
+        const now = this.#clock.now();
 
         this.#pacer.notePageSend(now);
 
@@ -118,7 +119,7 @@ export class StudySafetyNet implements LichessWebSocketHandlers
             return;
         }
 
-        const { signals } = this.#journal.recordIncoming(message, { studyId, sri: sriFromUrl(url), now: this.#now() });
+        const { signals } = this.#journal.recordIncoming(message, { studyId, sri: sriFromUrl(url), now: this.#clock.now() });
 
         for (const signal of signals)
         {
@@ -166,7 +167,7 @@ export class StudySafetyNet implements LichessWebSocketHandlers
     {
         this.#guard.tick();
 
-        return this.#journal.prune(this.#now());
+        return this.#journal.prune(this.#clock.now());
     }
 
     status(): Status
@@ -178,7 +179,7 @@ export class StudySafetyNet implements LichessWebSocketHandlers
             webSocketReadyState: this.#socket.readyState,
             unconfirmed: this.#journal.unconfirmedCount(current ?? {}),
             rescues: this.#guard.rescues(),
-            tripwire: this.#tripwire.status(this.#now()),
+            tripwire: this.#tripwire.status(this.#clock.now()),
         });
     }
 
@@ -194,6 +195,6 @@ export class StudySafetyNet implements LichessWebSocketHandlers
 
     resume(): TripStatus
     {
-        return this.#tripwire.resume(this.#now());
+        return this.#tripwire.resume(this.#clock.now());
     }
 }

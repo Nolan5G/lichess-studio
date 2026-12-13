@@ -35,7 +35,23 @@ export interface TripStatus
     trips: number
 }
 
-export class Tripwire
+/**
+ *  Specifies the shared "fail closed" switch (see `Tripwire`).
+ */
+export interface ITripwire
+{
+    trip(kind: string, now: number, options?: { cooldownMs?: number }): TripStatus;
+    status(now: number): TripStatus;
+
+    /**
+     *  1 normally;  reduced while a recent trip is remembered.  Gaps are divided by this.
+     */
+    rateFactor(now: number): number;
+
+    resume(now: number): TripStatus;
+}
+
+export class Tripwire implements ITripwire
 {
     #store: ILocalStorageWithJson;
     #cfg: TripwireLimits;

@@ -20,6 +20,7 @@ import type { EditData, EditKind, EditKindName, Sri } from './editProtocol.ts'
 import type { IIndexedDB } from '../../browser/indexedDB.ts';
 import { flattenWebSocketMessages } from '../../browser/webSocketMessage.ts';
 import type { WebSocketMessage } from '../../browser/webSocketMessage.ts';
+import type { IStudyChapterCurrent } from './webPageModels.ts';
 
 export type StudyEditStatus =
     'pending' | 'unsent' | 'confirmed' | 'abandoned';
@@ -48,6 +49,75 @@ export interface StudyEditJournalIncomingResult
     signals: StudyEditJournalSignal[];
 }
 
+/**
+ *  Where and when the page sent an edit.
+ */
+export interface StudyEditSentContext
+{
+    studyId: string;
+    now: number;
+    readyState: number;
+}
+
+/**
+ *  Where and when a server message arrived.
+ */
+export interface StudyEditIncomingContext
+{
+    studyId: string;
+    sri: Sri | null;
+    now: number;
+}
+
+export interface StudyEditAtRiskQuery extends IStudyChapterCurrent
+{
+    now: number;
+    graceMs?: number;
+}
+
+/**
+ *  Narrows a count to one study and/or chapter;  an omitted field matches everything.
+ */
+export interface StudyEditChapterFilter
+{
+    studyId?: string;
+    chapterId?: string;
+}
+
+/**
+ *  Specifies the persistent record of edits (see `StudyEditJournal`).
+ */
+export interface IStudyEditJournal
+{
+    /**
+     *  The last storage failure, kept for inspection.  Storage failures never throw into callers.
+     */
+    readonly lastError: unknown;
+
+    init(): Promise<void>;
+    flush(): Promise<void>;
+
+    /**
+     *  Called for every message the page sends.
+     *
+     *  @Returns  The new entry, or null if it is not an edit we track.
+     */
+    recordSent(message: WebSocketMessage, context: StudyEditSentContext): StudyEditJournalEntry | null;
+
+    /**
+     *  Called for every message the server sends.
+     */
+    recordIncoming(message: WebSocketMessage, context: StudyEditIncomingContext): StudyEditJournalIncomingResult;
+
+    all(): StudyEditJournalEntry[];
+    get(seq: number): StudyEditJournalEntry | null;
+    statusOf(seq: number): StudyEditStatus | 'gone';
+    atRisk(query: StudyEditAtRiskQuery): StudyEditJournalEntry[];
+    unconfirmedCount(filter?: StudyEditChapterFilter): number;
+    abandon(chapter: IStudyChapterCurrent): void;
+    prune(now: number): Promise<void>;
+}
+
 interface StudyEditJournalConfig
 {
     graceMs: number;
@@ -63,7 +133,7 @@ const isOpenStatus = (s: StudyEditStatus): boolean => s === 'pending' || s === '
 
 const isDoneStatus = (s: StudyEditStatus): boolean => s === 'confirmed' || s === 'abandoned';
 
-export class StudyEditJournal
+export class StudyEditJournal implements IStudyEditJournal
 {
     #storage: IIndexedDB;
     #config: StudyEditJournalConfig;
@@ -132,7 +202,7 @@ export class StudyEditJournal
      *
      *  @Returns  The new entry, or null if it is not an edit we track.
      */
-    recordSent(message: WebSocketMessage, { studyId, now, readyState }: { studyId: string; now: number; readyState: number }): StudyEditJournalEntry | null
+    recordSent(message: WebSocketMessage, { studyId, now, readyState }: StudyEditSentContext): StudyEditJournalEntry | null
     {
         if (!isEditKindName(message.typeName))
         {
@@ -170,7 +240,7 @@ export class StudyEditJournal
      *  Confirms the oldest matching pending edit, and reports the signals we care about.
      *  A 'reload' signal means the server is about to make the page replace its tree.
      */
-    recordIncoming(message: WebSocketMessage, { studyId, sri, now }: { studyId: string; sri: Sri | null; now: number }): StudyEditJournalIncomingResult
+    recordIncoming(message: WebSocketMessage, { studyId, sri, now }: StudyEditIncomingContext): StudyEditJournalIncomingResult
     {
         const result: StudyEditJournalIncomingResult = { confirmed: [], signals: [] };
 
@@ -231,7 +301,7 @@ export class StudyEditJournal
         return this.#entries.get(seq)?.status ?? 'gone';
     }
 
-    atRisk({ studyId, chapterId, now, graceMs = this.#config.graceMs }: { studyId: string; chapterId: string; now: number; graceMs?: number }): StudyEditJournalEntry[]
+    atRisk({ studyId, chapterId, now, graceMs = this.#config.graceMs }: StudyEditAtRiskQuery): StudyEditJournalEntry[]
     {
         return this.all().filter((e) =>
             e.studyId === studyId
@@ -239,7 +309,7 @@ export class StudyEditJournal
             && (e.status === 'unsent' || (e.status === 'pending' && now - e.sentAt >= graceMs)));
     }
 
-    unconfirmedCount({ studyId, chapterId }: { studyId?: string; chapterId?: string } = {}): number
+    unconfirmedCount({ studyId, chapterId }: StudyEditChapterFilter = {}): number
     {
         return this.all().filter((e) =>
             isOpenStatus(e.status)
@@ -247,7 +317,7 @@ export class StudyEditJournal
             && (chapterId === undefined || e.chapterId === chapterId)).length;
     }
 
-    abandon({ studyId, chapterId }: { studyId: string; chapterId: string }): void
+    abandon({ studyId, chapterId }: IStudyChapterCurrent): void
     {
         for (const e of this.#entries.values())
         {

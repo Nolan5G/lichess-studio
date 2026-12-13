@@ -35,9 +35,9 @@ async function build({ storage = new MemoryAsyncStore(), snapshot, current = CUR
   let snapshots = 0;
   const page = new FakeStudyPage(current,
     snapshot ?? (() => { snapshots++; return { ...CUR, pgn: `PGN#${snapshots}`, treeJson: '{}' }; }));
-  const guard = new StudyEditGuard({ journal, storage, page, now: clock.now });
+  const guard = new StudyEditGuard({ journal, storage, page, clock });
   await guard.init();
-  const net = new StudySafetyNet({ journal, guard, pacer, tripwire, page, now: clock.now });
+  const net = new StudySafetyNet({ journal, guard, pacer, tripwire, page, clock });
   const watcher = new LichessWebSocketWatcher({
     webSocketClass: WS as unknown as typeof WebSocket, filter: isStudySocketUrl, onError: (e) => { throw e; },
   });

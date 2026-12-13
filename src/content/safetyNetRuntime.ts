@@ -8,7 +8,7 @@
 //    NOT covered by automated tests (it needs a real page); the logic it wires together is.
 //
 
-import type { Clock } from '../abstractions/clock.ts';
+import { SystemClock } from '../abstractions/clock.ts';
 import { InProcessLock } from '../abstractions/lock.ts';
 import type { Lock } from '../abstractions/lock.ts';
 import { IndexedDB } from '../browser/indexedDB.ts';
@@ -38,26 +38,6 @@ const DATABASE_NAME = 'lichess-studio';
 const CONSOLE_HANDLE = '__lichessStudio';
 
 const warn = (error: unknown): void => console.warn('[lichess-studio]', error);
-
-class WindowClock implements Clock
-{
-    readonly #window: Window;
-
-    constructor(window: Window)
-    {
-        this.#window = window;
-    }
-
-    now(): number
-    {
-        return Date.now();
-    }
-
-    sleep(ms: number): Promise<void>
-    {
-        return new Promise<void>((resolve) => { this.#window.setTimeout(resolve, ms); });
-    }
-}
 
 export class SafetyNetRuntime
 {
@@ -122,6 +102,7 @@ export class SafetyNetRuntime
 
     async #setUp(): Promise<void>
     {
+        const clock = new SystemClock();
         const store = new LocalStorageWithJson(this.#window.localStorage);
         const config = resolveConfig();
         const log = new UsageLog({ store });
@@ -136,6 +117,7 @@ export class SafetyNetRuntime
             journal,
             storage,
             page: this.#page,
+            clock,
             onChange: () => this.#render(),
         });
         await guard.init();
@@ -151,6 +133,7 @@ export class SafetyNetRuntime
             pacer,
             tripwire,
             page: this.#page,
+            clock,
             getOnline: () => this.#window.navigator.onLine,
         });
 
@@ -167,7 +150,7 @@ export class SafetyNetRuntime
 
         // For future sync code:  every HTTP request to Lichess must go through this gate.
 
-        const httpGate = new HttpGate({ config, tripwire, store, locks: this.#createLock(), log, clock: new WindowClock(this.#window) });
+        const httpGate = new HttpGate({ config, tripwire, store, locks: this.#createLock(), log, clock });
 
         // Handy in the DevTools console:  __lichessStudio.usage()
 
