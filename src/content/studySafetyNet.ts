@@ -65,10 +65,9 @@ export class StudySafetyNet implements ILichessWebSocketHandlers
 
     //------------------------------------------------------------------------------------------
     //  Socket events (ILichessWebSocketHandlers).
-    //  Arrow properties, so they can be passed around without losing `this`.
     //------------------------------------------------------------------------------------------
 
-    onOpen = ({ url }: WatchedLichessWebSocketOpen): void =>
+    onOpen({ url }: WatchedLichessWebSocketOpen): void
     {
         this.#socket = { readyState: OPEN, url };
 
@@ -78,15 +77,15 @@ export class StudySafetyNet implements ILichessWebSocketHandlers
         // at worst it costs one stability wait.
 
         this.#pacer.onOpen(this.#clock.now());
-    };
+    }
 
-    onClose = ({ code }: WatchedLichessWebSocketClose): void =>
+    onClose({ code }: WatchedLichessWebSocketClose): void
     {
         this.#socket = { ...this.#socket, readyState: CLOSED };
         this.#pacer.onClose(this.#clock.now(), code);
-    };
+    }
 
-    onSend = ({ url, data, readyState }: WatchedLichessWebSocketSend): void =>
+    onSend({ url, data, readyState }: WatchedLichessWebSocketSend): void
     {
         this.#socket = { readyState, url };
 
@@ -108,9 +107,9 @@ export class StudySafetyNet implements ILichessWebSocketHandlers
         {
             this.#journal.recordSent(message, { studyId, now, readyState });
         }
-    };
+    }
 
-    onMessage = ({ url, data }: WatchedLichessWebSocketMessage): void =>
+    onMessage({ url, data }: WatchedLichessWebSocketMessage): void
     {
         const message = parseWebSocketMessage(data);
         const studyId = studyIdFromUrl(url);
@@ -142,7 +141,7 @@ export class StudySafetyNet implements ILichessWebSocketHandlers
                 this.#guard.capture({ studyId, chapterId, reason: 'server-reload', force: true });
             }
         }
-    };
+    }
 
     //------------------------------------------------------------------------------------------
     //  Everything else.
