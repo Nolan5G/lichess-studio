@@ -18,9 +18,7 @@ import { StudyEditGuard } from '../lichess/study/editGuard.ts';
 import { StudyEditJournal } from '../lichess/study/editJournal.ts';
 import { isStudySocketUrl } from '../lichess/study/editProtocol.ts';
 import type { StatusAction } from '../lichess/study/editStatus.ts';
-import { serializeTree, treeToPgn } from '../lichess/study/moveTree.ts';
-import { hookStudyReload, readCurrent, readTitle, readTreeRoot } from '../lichess/study/webPageModels.ts';
-import type { IStudyCurrentChapterSnapshot, LichessPageModel } from '../lichess/study/webPageModels.ts';
+import { LichessStudyPage } from '../lichess/study/webPageModels.ts';
 import { resolveConfig } from '../network/limits/config.ts';
 import { HttpGate } from '../network/limits/httpRequestGate.ts';
 import { Tripwire } from '../network/limits/tripwire.ts';
@@ -64,7 +62,7 @@ class WindowClock implements Clock
 export class SafetyNetRuntime
 {
     readonly #window: Window & typeof globalThis;
-    readonly #page: LichessPageModel;
+    readonly #page: LichessStudyPage;
     readonly #watcher: LichessWebSocketWatcher;
     readonly #cleanups: Array<() => void> = [];
     #stopped = false;
@@ -89,7 +87,7 @@ export class SafetyNetRuntime
         this.#window = window;
 
         // Every assumption about `window.lichess` lives in `lichess/study/webPageModels.ts`.
-        this.#page = window;
+        this.#page = new LichessStudyPage(window);
 
         // 1.  Hook the socket SYNCHRONOUSLY, before anything async, so we cannot miss Lichess opening its connection.
         //     Events are buffered until step 2 is done.
@@ -137,8 +135,7 @@ export class SafetyNetRuntime
         const guard = new StudyEditGuard({
             journal,
             storage,
-            snapshotProvider: () => this.#takeSnapshot(),
-            getCurrent: () => readCurrent(this.#page),
+            page: this.#page,
             onChange: () => this.#render(),
         });
         await guard.init();
@@ -153,8 +150,8 @@ export class SafetyNetRuntime
             guard,
             pacer,
             tripwire,
+            page: this.#page,
             getOnline: () => this.#window.navigator.onLine,
-            getCurrent: () => readCurrent(this.#page),
         });
 
         this.#safetyNet = safetyNet;
@@ -165,7 +162,8 @@ export class SafetyNetRuntime
 
         this.#whenBodyExists(() => this.#mountBanner(safetyNet));
 
-        this.#cleanups.push(hookStudyReload(this.#page, () => safetyNet.onStudyReload()));
+        const reloadHook = this.#page.hookReload(() => safetyNet.onStudyReload());
+        this.#cleanups.push(() => reloadHook.dispose());
 
         // For future sync code:  every HTTP request to Lichess must go through this gate.
 
@@ -291,19 +289,6 @@ export class SafetyNetRuntime
         {
             this.#banner.render(this.#safetyNet.status());
         }
-    }
-
-    #takeSnapshot(): IStudyCurrentChapterSnapshot
-    {
-        const current = readCurrent(this.#page);
-        const root = readTreeRoot(this.#page);
-
-        if (!current || !root)
-        {
-            throw new Error('analysis tree not available');
-        }
-
-        return { ...current, pgn: treeToPgn(root, { headers: { Event: readTitle(this.#page) } }), treeJson: serializeTree(root) };
     }
 
     #download(fileName: string, text: string): void

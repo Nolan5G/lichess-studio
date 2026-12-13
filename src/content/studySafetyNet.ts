@@ -14,7 +14,7 @@ import type { StudyEditJournal } from '../lichess/study/editJournal.ts';
 import { sriFromUrl, studyIdFromUrl } from '../lichess/study/editProtocol.ts';
 import { computeStatus } from '../lichess/study/editStatus.ts';
 import type { Status } from '../lichess/study/editStatus.ts';
-import type { IStudyChapterCurrent } from '../lichess/study/webPageModels.ts';
+import type { IStudyPage } from '../lichess/study/webPageModels.ts';
 import type { TripStatus, Tripwire } from '../network/limits/tripwire.ts';
 import type { WsPacer } from '../network/limits/webSocketsPacer.ts';
 import type {
@@ -34,9 +34,9 @@ export interface StudySafetyNetOptions
     guard: StudyEditGuard;
     pacer: WsPacer;
     tripwire: Tripwire;
+    page: IStudyPage;
     now?: () => number;
     getOnline?: () => boolean;
-    getCurrent?: () => IStudyChapterCurrent | null;
 }
 
 export class StudySafetyNet implements LichessWebSocketHandlers
@@ -47,10 +47,10 @@ export class StudySafetyNet implements LichessWebSocketHandlers
     #tripwire: Tripwire;
     #now: () => number;
     #getOnline: () => boolean;
-    #getCurrent: () => IStudyChapterCurrent | null;
+    #page: IStudyPage;
     #socket: { readyState: number; url: string | null } = { readyState: OPEN, url: null };
 
-    constructor({ journal, guard, pacer, tripwire, now = Date.now, getOnline = () => true, getCurrent = () => null }: StudySafetyNetOptions)
+    constructor({ journal, guard, pacer, tripwire, page, now = Date.now, getOnline = () => true }: StudySafetyNetOptions)
     {
         this.#journal = journal;
         this.#guard = guard;
@@ -58,7 +58,7 @@ export class StudySafetyNet implements LichessWebSocketHandlers
         this.#tripwire = tripwire;
         this.#now = now;
         this.#getOnline = getOnline;
-        this.#getCurrent = getCurrent;
+        this.#page = page;
     }
 
     //------------------------------------------------------------------------------------------
@@ -133,7 +133,7 @@ export class StudySafetyNet implements LichessWebSocketHandlers
                 ? (signal.data as { chapterId?: unknown }).chapterId
                 : undefined;
 
-            const chapterId = typeof fromServer === 'string' ? fromServer : this.#getCurrent()?.chapterId;
+            const chapterId = typeof fromServer === 'string' ? fromServer : this.#page.currentChapter()?.chapterId;
 
             if (chapterId)
             {
@@ -151,7 +151,7 @@ export class StudySafetyNet implements LichessWebSocketHandlers
      */
     onStudyReload(): void
     {
-        const current = this.#getCurrent();
+        const current = this.#page.currentChapter();
 
         if (current)
         {
@@ -171,7 +171,7 @@ export class StudySafetyNet implements LichessWebSocketHandlers
 
     status(): Status
     {
-        const current = this.#getCurrent();
+        const current = this.#page.currentChapter();
 
         return computeStatus({
             online: this.#getOnline(),

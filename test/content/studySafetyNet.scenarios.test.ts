@@ -6,12 +6,12 @@ import { LichessWebSocketWatcher } from '../../src/content/webSocketWatcher.ts';
 import { StudyEditGuard } from '../../src/lichess/study/editGuard.ts';
 import { StudyEditJournal } from '../../src/lichess/study/editJournal.ts';
 import { isStudySocketUrl } from '../../src/lichess/study/editProtocol.ts';
-import type { IStudyChapterCurrent, SnapshotProvider } from '../../src/lichess/study/webPageModels.ts';
+import type { IStudyChapterCurrent, IStudyCurrentChapterSnapshot } from '../../src/lichess/study/webPageModels.ts';
 import { resolveConfig } from '../../src/network/limits/config.ts';
 import { Tripwire } from '../../src/network/limits/tripwire.ts';
 import { UsageLog } from '../../src/network/limits/usageLog.ts';
 import { WsPacer } from '../../src/network/limits/webSocketsPacer.ts';
-import { FakeClock, FakeWebSocket, MemoryAsyncStore, memoryLocalStorage, seededRandom } from '../helpers/fakes.ts';
+import { FakeClock, FakeStudyPage, FakeWebSocket, MemoryAsyncStore, memoryLocalStorage, seededRandom } from '../helpers/fakes.ts';
 
 const URL1 = 'wss://socket5.lichess.org/study/abc12345/socket/v6?sri=SRI1&v=7';
 const CUR: IStudyChapterCurrent = { studyId: 'abc12345', chapterId: 'c1' };
@@ -21,7 +21,7 @@ const echo = (t: string, d: { path?: string } & Record<string, unknown>): Record
 
 // Builds the whole system around a fake WebSocket class and a fake clock.
 async function build({ storage = new MemoryAsyncStore(), snapshot, current = CUR, deferStart = false }: {
-  storage?: IIndexedDB; snapshot?: SnapshotProvider; current?: IStudyChapterCurrent | null; deferStart?: boolean;
+  storage?: IIndexedDB; snapshot?: () => IStudyCurrentChapterSnapshot; current?: IStudyChapterCurrent | null; deferStart?: boolean;
 } = {}) {
   class WS extends FakeWebSocket {}
   const clock = new FakeClock();
@@ -33,12 +33,11 @@ async function build({ storage = new MemoryAsyncStore(), snapshot, current = CUR
   const journal = new StudyEditJournal(storage);
   await journal.init();
   let snapshots = 0;
-  const guard = new StudyEditGuard({
-    journal, storage, now: clock.now, getCurrent: () => current,
-    snapshotProvider: snapshot ?? (() => { snapshots++; return { ...CUR, pgn: `PGN#${snapshots}`, treeJson: '{}' }; }),
-  });
+  const page = new FakeStudyPage(current,
+    snapshot ?? (() => { snapshots++; return { ...CUR, pgn: `PGN#${snapshots}`, treeJson: '{}' }; }));
+  const guard = new StudyEditGuard({ journal, storage, page, now: clock.now });
   await guard.init();
-  const net = new StudySafetyNet({ journal, guard, pacer, tripwire, now: clock.now, getCurrent: () => current });
+  const net = new StudySafetyNet({ journal, guard, pacer, tripwire, page, now: clock.now });
   const watcher = new LichessWebSocketWatcher({
     webSocketClass: WS as unknown as typeof WebSocket, filter: isStudySocketUrl, onError: (e) => { throw e; },
   });

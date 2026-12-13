@@ -21,7 +21,7 @@
 
 import type { IIndexedDB } from '../../browser/indexedDB.ts'
 import type { StudyEditJournal, StudyEditStatus } from './editJournal.ts'
-import type { IStudyChapterCurrent, IStudyCurrentChapterSnapshot, SnapshotProvider } from './webPageModels.ts'
+import type { IStudyChapterCurrent, IStudyCurrentChapterSnapshot, IStudyPage } from './webPageModels.ts'
 
 export type CaptureReason = 'at-risk' | 'server-reload' | 'reload';
 
@@ -70,8 +70,7 @@ export interface StudyEditGuardOptions
 {
     journal: StudyEditJournal;
     storage: IIndexedDB;
-    snapshotProvider: SnapshotProvider;
-    getCurrent: () => IStudyChapterCurrent | null;
+    page: IStudyPage;
     now?: () => number;
     config?: Partial<EditGuardConfig>;
     onChange?: () => void;
@@ -83,20 +82,18 @@ export class StudyEditGuard
 {
     #journal: StudyEditJournal;
     #storage: IIndexedDB;
-    #snapshot: SnapshotProvider;
-    #current: () => IStudyChapterCurrent | null;
+    #page: IStudyPage;
     #now: () => number;
     #config: EditGuardConfig;
     #onChange: () => void;
     #rescues = new Map<string, RescueRecord>();
     #writes = new Set<Promise<void>>();
 
-    constructor({ journal, storage, snapshotProvider, getCurrent, now = Date.now, config = {}, onChange = () => {} }: StudyEditGuardOptions)
+    constructor({ journal, storage, page, now = Date.now, config = {}, onChange = () => {} }: StudyEditGuardOptions)
     {
         this.#journal = journal;
         this.#storage = storage;
-        this.#snapshot = snapshotProvider;
-        this.#current = getCurrent;
+        this.#page = page;
         this.#now = now;
         this.#onChange = onChange;
         this.#config = { graceMs: 10_000, reloadGraceMs: 2_000, maxRescues: 20, ...config };
@@ -171,7 +168,7 @@ export class StudyEditGuard
 
         try
         {
-            const taken = this.#snapshot();
+            const taken = this.#page.takeSnapshot();
 
             if (taken.studyId === studyId && taken.chapterId === chapterId)
             {
@@ -214,7 +211,7 @@ export class StudyEditGuard
      */
     tick(): void
     {
-        const current = this.#current();
+        const current = this.#page.currentChapter();
 
         if (current)
         {
