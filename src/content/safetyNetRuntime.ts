@@ -70,6 +70,16 @@ export class SafetyNetRuntime
     #stopped = false;
 
     /**
+     *  Set once setup has built it;  null until then (and forever, if setup failed or was stopped).
+     */
+    #safetyNet: StudySafetyNet | null = null;
+
+    /**
+     *  Set once the page has a `<body>` to mount it in.
+     */
+    #banner: StatusBanner | null = null;
+
+    /**
      *  Resolves when setup is complete.  Never rejects (failures are logged).
      */
     readonly ready: Promise<void>;
@@ -108,46 +118,29 @@ export class SafetyNetRuntime
         }
     }
 
+    //------------------------------------------------------------------------------------------
+    //  Setup
+    //------------------------------------------------------------------------------------------
+
     async #setUp(): Promise<void>
     {
-        const win = this.#window;
-        const page = this.#page;
-
-        const store = new LocalStorageWithJson(win.localStorage);
+        const store = new LocalStorageWithJson(this.#window.localStorage);
         const config = resolveConfig();
         const log = new UsageLog({ store });
         const tripwire = new Tripwire({ store, config, log });
         const pacer = new WsPacer({ config, tripwire, log });
-        const storage = new IndexedDB(win.indexedDB, DATABASE_NAME);
+        const storage = new IndexedDB(this.#window.indexedDB, DATABASE_NAME);
 
         const journal = new StudyEditJournal(storage);
         await journal.init();
 
-        const snapshotProvider = (): IStudyCurrentChapterSnapshot =>
-        {
-            const current = readCurrent(page);
-            const root = readTreeRoot(page);
-
-            if (!current || !root)
-            {
-                throw new Error('analysis tree not available');
-            }
-
-            return { ...current, pgn: treeToPgn(root, { headers: { Event: readTitle(page) } }), treeJson: serializeTree(root) };
-        };
-
-        let banner: StatusBanner | null = null;
-        let net: StudySafetyNet | null = null;
-
-        const render = (): void =>
-        {
-            if (net && banner)
-            {
-                banner.render(net.status());
-            }
-        };
-
-        const guard = new StudyEditGuard({ journal, storage, snapshotProvider, getCurrent: () => readCurrent(page), onChange: render });
+        const guard = new StudyEditGuard({
+            journal,
+            storage,
+            snapshotProvider: () => this.#takeSnapshot(),
+            getCurrent: () => readCurrent(this.#page),
+            onChange: () => this.#render(),
+        });
         await guard.init();
 
         if (this.#stopped)
@@ -160,79 +153,27 @@ export class SafetyNetRuntime
             guard,
             pacer,
             tripwire,
-            getOnline: () => win.navigator.onLine,
-            getCurrent: () => readCurrent(page),
+            getOnline: () => this.#window.navigator.onLine,
+            getCurrent: () => readCurrent(this.#page),
         });
 
-        net = safetyNet;
-
-        const act = async (action: StatusAction): Promise<void> =>
-        {
-            const rescue = safetyNet.rescues()[0];
-
-            switch (action)
-            {
-                case 'copyPgn':
-                    if (rescue?.pgn)
-                    {
-                        await win.navigator.clipboard.writeText(rescue.pgn);
-                    }
-                    break;
-                case 'downloadPgn':
-                    if (rescue?.pgn)
-                    {
-                        this.#download(`rescued-${rescue.chapterId}.pgn`, rescue.pgn);
-                    }
-                    break;
-                case 'dismiss':
-                    if (rescue)
-                    {
-                        safetyNet.dismiss(rescue.key);
-                    }
-                    break;
-                case 'resume':
-                    safetyNet.resume();
-                    break;
-            }
-
-            render();
-        };
+        this.#safetyNet = safetyNet;
 
         // 2.  Start delivering socket events (the buffered ones come first).
 
         this.#watcher.start(safetyNet);
 
-        const mountBanner = (): void =>
-        {
-            banner = new StatusBanner(win.document, (action) => { void act(action).catch(warn); });
-            this.#cleanups.push(() => banner?.destroy());
+        this.#whenBodyExists(() => this.#mountBanner(safetyNet));
 
-            const timer = win.setInterval(() => { void safetyNet.tick().then(render, warn); }, TICK_MS);
-            this.#cleanups.push(() => win.clearInterval(timer));
-
-            render();
-        };
-
-        if (win.document.body)
-        {
-            mountBanner();
-        }
-        else
-        {
-            win.document.addEventListener('DOMContentLoaded', mountBanner, { once: true });
-        }
-
-        this.#cleanups.push(hookStudyReload(page, () => safetyNet.onStudyReload()));
+        this.#cleanups.push(hookStudyReload(this.#page, () => safetyNet.onStudyReload()));
 
         // For future sync code:  every HTTP request to Lichess must go through this gate.
 
-        const locks: Lock = win.navigator.locks ? new WebLock(win.navigator.locks) : new InProcessLock();
-
-        const httpGate = new HttpGate({ config, tripwire, store, locks, log, clock: new WindowClock(win) });
+        const httpGate = new HttpGate({ config, tripwire, store, locks: this.#createLock(), log, clock: new WindowClock(this.#window) });
 
         // Handy in the DevTools console:  __lichessStudio.usage()
 
-        Reflect.set(win, CONSOLE_HANDLE, {
+        this.#publishConsoleHandle({
             net: safetyNet,
             journal,
             guard,
@@ -241,8 +182,128 @@ export class SafetyNetRuntime
             httpGate,
             usage: () => log.summary(),
         });
+    }
 
-        this.#cleanups.push(() => { Reflect.deleteProperty(win, CONSOLE_HANDLE); });
+    /**
+     *  Web Locks are shared across tabs;  the in-process fallback only covers this tab.
+     */
+    #createLock(): Lock
+    {
+        const locks = this.#window.navigator.locks;
+
+        return locks ? new WebLock(locks) : new InProcessLock();
+    }
+
+    #whenBodyExists(callback: () => void): void
+    {
+        const document = this.#window.document;
+
+        if (document.body)
+        {
+            callback();
+            return;
+        }
+
+        document.addEventListener('DOMContentLoaded', callback, { once: true });
+        this.#cleanups.push(() => document.removeEventListener('DOMContentLoaded', callback));
+    }
+
+    #mountBanner(safetyNet: StudySafetyNet): void
+    {
+        if (this.#stopped)
+        {
+            return;
+        }
+
+        const banner = new StatusBanner(this.#window.document, (action) => { this.#onBannerAction(action).catch(warn); });
+
+        this.#banner = banner;
+        this.#cleanups.push(() => banner.destroy());
+
+        const timer = this.#window.setInterval(() => this.#onTick(safetyNet), TICK_MS);
+        this.#cleanups.push(() => this.#window.clearInterval(timer));
+
+        this.#render();
+    }
+
+    #publishConsoleHandle(handle: object): void
+    {
+        Reflect.set(this.#window, CONSOLE_HANDLE, handle);
+
+        this.#cleanups.push(() => { Reflect.deleteProperty(this.#window, CONSOLE_HANDLE); });
+    }
+
+    //------------------------------------------------------------------------------------------
+    //  Event handlers
+    //------------------------------------------------------------------------------------------
+
+    #onTick(safetyNet: StudySafetyNet): void
+    {
+        safetyNet.tick().then(() => this.#render(), warn);
+    }
+
+    async #onBannerAction(action: StatusAction): Promise<void>
+    {
+        const safetyNet = this.#safetyNet;
+
+        if (!safetyNet)
+        {
+            return;
+        }
+
+        const rescue = safetyNet.rescues()[0];
+
+        switch (action)
+        {
+            case 'copyPgn':
+                if (rescue?.pgn)
+                {
+                    await this.#window.navigator.clipboard.writeText(rescue.pgn);
+                }
+                break;
+            case 'downloadPgn':
+                if (rescue?.pgn)
+                {
+                    this.#download(`rescued-${rescue.chapterId}.pgn`, rescue.pgn);
+                }
+                break;
+            case 'dismiss':
+                if (rescue)
+                {
+                    safetyNet.dismiss(rescue.key);
+                }
+                break;
+            case 'resume':
+                safetyNet.resume();
+                break;
+        }
+
+        this.#render();
+    }
+
+    //------------------------------------------------------------------------------------------
+    //  Helpers
+    //------------------------------------------------------------------------------------------
+
+    #render(): void
+    {
+        if (this.#safetyNet && this.#banner)
+        {
+            this.#banner.render(this.#safetyNet.status());
+        }
+    }
+
+    #takeSnapshot(): IStudyCurrentChapterSnapshot
+    {
+        const current = readCurrent(this.#page);
+        const root = readTreeRoot(this.#page);
+
+        if (!current || !root)
+        {
+            throw new Error('analysis tree not available');
+        }
+
+        return { ...current, pgn: treeToPgn(root, { headers: { Event: readTitle(this.#page) } }), treeJson: serializeTree(root) };
     }
 
     #download(fileName: string, text: string): void
