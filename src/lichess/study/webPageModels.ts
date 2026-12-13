@@ -16,6 +16,7 @@
 //    `LichessStudyPage` is the only class which reads them;  everything else goes through `IStudyPage`.
 //
 
+import type { IDisposable } from '../../abstractions/disposable.ts';
 import { serializeTree, treeToPgn } from './moveTree.ts';
 import type { TreeNode } from './moveTree.ts';
 
@@ -159,7 +160,7 @@ export class LichessStudyPage implements IStudyPage
  *  @Remarks  The study object may not exist yet, so `install()` polls until it does.
  *            `dispose()` stops polling and restores the original method if it is still ours.
  */
-export class StudyReloadHook
+export class StudyReloadHook implements IDisposable
 {
     private readonly _page: LichessPageModel;
     private readonly _onReload: () => void;

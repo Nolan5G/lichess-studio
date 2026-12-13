@@ -6,6 +6,7 @@
 //    Text is set with `textContent`, never as HTML.
 //
 
+import type { IDisposable } from '../abstractions/disposable.ts';
 import type { Status, StatusAction, StatusLevel } from '../lichess/study/editStatus.ts';
 
 const COLORS: Readonly<Record<Exclude<StatusLevel, 'ok'>, readonly [background: string, foreground: string]>> =
@@ -23,7 +24,7 @@ const LABELS: Readonly<Record<StatusAction, string>> =
     resume: 'Resume syncing',
 };
 
-export class StatusBanner
+export class StatusBanner implements IDisposable
 {
     private readonly _document: Document;
     private readonly _bar: HTMLDivElement;
@@ -81,7 +82,7 @@ export class StatusBanner
         this._buttons.replaceChildren(...status.actions.map((action) => this.button(action)));
     }
 
-    public destroy(): void
+    public dispose(): void
     {
         this._bar.remove();
     }

@@ -141,7 +141,7 @@ test('SCENARIO: the rescue survives a full page reload (new objects, same stores
   await a.net.tick();
   await a.journal.flush();
   await a.guard.flush();
-  a.watcher.uninstall();
+  a.watcher.dispose();
 
   const b = await build({ storage });              // "the page reloaded"
   assert.equal(b.net.rescues().length, 1);

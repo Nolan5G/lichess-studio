@@ -3,6 +3,8 @@
 //====================================================================================================
 //
 
+import type { IDisposable } from '../abstractions/disposable.ts';
+
 export interface WatchedLichessWebSocketSend
 {
     url: string;
@@ -56,7 +58,7 @@ const MAX_BUFFER_SIZE = 500;
  */
 const OPEN = 1;
 
-export interface ILichessWebSocketWatcher
+export interface ILichessWebSocketWatcher extends IDisposable
 {
     install(): void;
 
@@ -64,8 +66,6 @@ export interface ILichessWebSocketWatcher
      * Begins delivering socket events (buffered ones first, in order).
      */
     start(handlers: ILichessWebSocketHandlers): void;
-
-    uninstall(): void;
 }
 
 export class LichessWebSocketWatcher implements ILichessWebSocketWatcher
@@ -122,7 +122,10 @@ export class LichessWebSocketWatcher implements ILichessWebSocketWatcher
         }
     }
 
-    public uninstall(): void
+    /**
+     *  Restores `WebSocket.prototype.send` and drops any handlers and buffered events.
+     */
+    public dispose(): void
     {
         if (!this._originalSendPrototype)
         {

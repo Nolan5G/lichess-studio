@@ -10,6 +10,7 @@
 
 import { SystemClock } from '../abstractions/clock.ts';
 import { InProcessLock } from '../abstractions/lock.ts';
+import type { IDisposable } from '../abstractions/disposable.ts';
 import type { ILock } from '../abstractions/lock.ts';
 import { IndexedDB } from '../browser/indexedDB.ts';
 import { LocalStorageWithJson } from '../browser/localStorage.ts';
@@ -39,16 +40,16 @@ const CONSOLE_HANDLE = '__lichessStudio';
 
 const warn = (error: unknown): void => console.warn('[lichess-studio]', error);
 
-export class SafetyNetRuntime
+export class SafetyNetRuntime implements IDisposable
 {
     private readonly _window: Window & typeof globalThis;
     private readonly _page: LichessStudyPage;
     private readonly _watcher: LichessWebSocketWatcher;
     private readonly _cleanups: Array<() => void> = [];
-    private _stopped = false;
+    private _disposed = false;
 
     /**
-     *  Set once setup has built it;  null until then (and forever, if setup failed or was stopped).
+     *  Set once setup has built it;  null until then (and forever, if setup failed or it was disposed).
      */
     private _safetyNet: StudySafetyNet | null = null;
 
@@ -78,10 +79,10 @@ export class SafetyNetRuntime
         this.ready = this.setUp().catch(warn);
     }
 
-    public stop(): void
+    public dispose(): void
     {
-        this._stopped = true;
-        this._watcher.uninstall();
+        this._disposed = true;
+        this._watcher.dispose();
 
         for (const cleanup of this._cleanups.splice(0))
         {
@@ -122,7 +123,7 @@ export class SafetyNetRuntime
         });
         await guard.init();
 
-        if (this._stopped)
+        if (this._disposed)
         {
             return;
         }
@@ -191,7 +192,7 @@ export class SafetyNetRuntime
 
     private mountBanner(safetyNet: StudySafetyNet): void
     {
-        if (this._stopped)
+        if (this._disposed)
         {
             return;
         }
@@ -199,7 +200,7 @@ export class SafetyNetRuntime
         const banner = new StatusBanner(this._window.document, (action) => { this.onBannerAction(action).catch(warn); });
 
         this._banner = banner;
-        this._cleanups.push(() => banner.destroy());
+        this._cleanups.push(() => banner.dispose());
 
         const timer = this._window.setInterval(() => this.onTick(safetyNet), TICK_MS);
         this._cleanups.push(() => this._window.clearInterval(timer));

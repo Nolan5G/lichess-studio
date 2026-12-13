@@ -14,5 +14,5 @@ export default function main(): () => void
 {
     const runtime = new SafetyNetRuntime();
 
-    return () => runtime.stop();
+    return () => runtime.dispose();
 }

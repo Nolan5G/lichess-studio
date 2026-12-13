@@ -37,9 +37,9 @@ test('reports frames and socket state, and never changes what send() does', () =
   assert.deepEqual(ws.sent, ['a']);               // delivered exactly as before
   assert.deepEqual(ws.discarded, ['b']);          // discarded exactly as before
   assert.deepEqual(log, ['open:true', 'send:a@1', 'message:hello', 'close:1008', 'send:b@3']);
-  watcher.uninstall();
+  watcher.dispose();
   ws.send('c');
-  assert.equal(log.length, 5, 'nothing is reported after uninstall');
+  assert.equal(log.length, 5, 'nothing is reported after dispose');
   assert.deepEqual(ws.discarded, ['b', 'c'], 'and send() still behaves normally');
 });
 
@@ -51,7 +51,7 @@ test('install() twice does not double-wrap send()', () => {
   watcher.start(handlers);
   new WS(URL1, 1).send('a');
   assert.deepEqual(log, ['open:true', 'send:a@1']);
-  watcher.uninstall();
+  watcher.dispose();
   assert.equal(WS.prototype.send, FakeWebSocket.prototype.send, 'the original send() is restored');
 });
 
@@ -68,7 +68,7 @@ test('events that happen BEFORE start() are buffered and delivered, in order, on
   assert.deepEqual(log, ['open:true', 'send:first@1', 'message:early']);
   ws.send('second');
   assert.equal(log.at(-1), 'send:second@1', 'live delivery after start');
-  watcher.uninstall();
+  watcher.dispose();
 });
 
 test('the buffer is bounded: a long wait keeps only the newest events', () => {
@@ -80,7 +80,7 @@ test('the buffer is bounded: a long wait keeps only the newest events', () => {
   watcher.start(handlers);
   assert.equal(log.length, 500);
   assert.equal(log.at(-1), 'send:m699@1');
-  watcher.uninstall();
+  watcher.dispose();
 });
 
 test('ignores non-study sockets entirely', () => {
@@ -93,7 +93,7 @@ test('ignores non-study sockets entirely', () => {
   lobby.receive('y');
   assert.deepEqual(log, []);
   assert.deepEqual(lobby.sent, ['x']);
-  watcher.uninstall();
+  watcher.dispose();
 });
 
 test('a throwing handler never breaks send(), and the error is reported', () => {
@@ -108,7 +108,7 @@ test('a throwing handler never breaks send(), and the error is reported', () => 
   ws.send('hello');
   assert.deepEqual(ws.sent, ['hello']);
   assert.deepEqual(errors, ['boom']);
-  watcher.uninstall();
+  watcher.dispose();
 });
 
 test('the native error for sending while CONNECTING is preserved (we do not swallow it)', () => {
@@ -117,7 +117,7 @@ test('the native error for sending while CONNECTING is preserved (we do not swal
   watcher.start(recorder().handlers);
   const ws = new WS(URL1, 0);
   assert.throws(() => ws.send('x'), /InvalidStateError/);
-  watcher.uninstall();
+  watcher.dispose();
 });
 
 test('each socket is only wired once, however many times it sends', () => {
@@ -130,5 +130,5 @@ test('each socket is only wired once, however many times it sends', () => {
   ws.receive('once');
   assert.equal(log.filter((l) => l.startsWith('message:')).length, 1);
   assert.equal(log.filter((l) => l.startsWith('open:')).length, 1);
-  watcher.uninstall();
+  watcher.dispose();
 });
