@@ -87,16 +87,16 @@ export interface IStudyPage
  */
 export class LichessStudyPage implements IStudyPage
 {
-    readonly #page: LichessPageModel;
+    private readonly _page: LichessPageModel;
 
     constructor(page: LichessPageModel)
     {
-        this.#page = page;
+        this._page = page;
     }
 
-    currentChapter(): StudyChapterRef | null
+    public currentChapter(): StudyChapterRef | null
     {
-        const study = this.#study();
+        const study = this.study();
 
         const studyId = study?.data?.id;
         const chapterId = study?.currentChapter?.()?.id ?? study?.vm?.chapterId;
@@ -104,14 +104,14 @@ export class LichessStudyPage implements IStudyPage
         return studyId && chapterId ? { studyId, chapterId } : null;
     }
 
-    treeRoot(): TreeNode | null
+    public treeRoot(): TreeNode | null
     {
-        return this.#page.lichess?.analysis?.tree?.root ?? null;
+        return this._page.lichess?.analysis?.tree?.root ?? null;
     }
 
-    title(): string
+    public title(): string
     {
-        const study = this.#study();
+        const study = this.study();
         const chapter = study?.currentChapter?.();
 
         const studyName = study?.data?.name ?? 'Study';
@@ -120,7 +120,7 @@ export class LichessStudyPage implements IStudyPage
         return `${studyName} / ${chapterName} (rescued)`;
     }
 
-    takeSnapshot(): StudyChapterSnapshot
+    public takeSnapshot(): StudyChapterSnapshot
     {
         const current = this.currentChapter();
         const root = this.treeRoot();
@@ -138,18 +138,18 @@ export class LichessStudyPage implements IStudyPage
      *
      *  @Returns  The installed hook;  dispose it to unhook.
      */
-    hookReload(onReload: () => void, pollMs = 500): StudyReloadHook
+    public hookReload(onReload: () => void, pollMs = 500): StudyReloadHook
     {
-        const hook = new StudyReloadHook(this.#page, onReload, pollMs);
+        const hook = new StudyReloadHook(this._page, onReload, pollMs);
 
         hook.install();
 
         return hook;
     }
 
-    #study(): LichessStudyModel | undefined
+    private study(): LichessStudyModel | undefined
     {
-        return this.#page.lichess?.analysis?.study;
+        return this._page.lichess?.analysis?.study;
     }
 }
 
@@ -161,57 +161,57 @@ export class LichessStudyPage implements IStudyPage
  */
 export class StudyReloadHook
 {
-    readonly #page: LichessPageModel;
-    readonly #onReload: () => void;
-    readonly #pollMs: number;
-    readonly #ours = new WeakSet<AnyFunction>();
-    #timer: number | null = null;
-    #hooked: { target: LichessStudyModel; original: AnyFunction; wrapper: AnyFunction } | null = null;
+    private readonly _page: LichessPageModel;
+    private readonly _onReload: () => void;
+    private readonly _pollMs: number;
+    private readonly _ours = new WeakSet<AnyFunction>();
+    private _timer: number | null = null;
+    private _hooked: { target: LichessStudyModel; original: AnyFunction; wrapper: AnyFunction } | null = null;
 
     constructor(page: LichessPageModel, onReload: () => void, pollMs: number)
     {
-        this.#page = page;
-        this.#onReload = onReload;
-        this.#pollMs = pollMs;
+        this._page = page;
+        this._onReload = onReload;
+        this._pollMs = pollMs;
     }
 
-    install(): void
+    public install(): void
     {
-        if (this.#timer !== null || this.#hooked)
+        if (this._timer !== null || this._hooked)
         {
             return;
         }
 
-        this.#timer = this.#page.setInterval(() => this.#tryHook(), this.#pollMs);
+        this._timer = this._page.setInterval(() => this.tryHook(), this._pollMs);
 
-        this.#tryHook();
+        this.tryHook();
     }
 
-    dispose(): void
+    public dispose(): void
     {
-        this.#stopPolling();
+        this.stopPolling();
 
-        const hooked = this.#hooked;
+        const hooked = this._hooked;
 
         if (hooked && hooked.target.onReload === hooked.wrapper)
         {
             hooked.target.onReload = hooked.original;
         }
 
-        this.#hooked = null;
+        this._hooked = null;
     }
 
-    #tryHook(): void
+    private tryHook(): void
     {
-        const target = this.#page.lichess?.analysis?.study;
+        const target = this._page.lichess?.analysis?.study;
         const original = target?.onReload;
 
-        if (!target || !original || this.#ours.has(original))
+        if (!target || !original || this._ours.has(original))
         {
             return;
         }
 
-        const onReload = this.#onReload;
+        const onReload = this._onReload;
 
         // A `function`, not an arrow:  its `this` must be whatever Lichess calls it on, not this hook.
 
@@ -229,18 +229,18 @@ export class StudyReloadHook
             return original.apply(this, args);
         };
 
-        this.#ours.add(wrapper);
+        this._ours.add(wrapper);
         target.onReload = wrapper;
-        this.#hooked = { target, original, wrapper };
-        this.#stopPolling();
+        this._hooked = { target, original, wrapper };
+        this.stopPolling();
     }
 
-    #stopPolling(): void
+    private stopPolling(): void
     {
-        if (this.#timer !== null)
+        if (this._timer !== null)
         {
-            this.#page.clearInterval(this.#timer);
-            this.#timer = null;
+            this._page.clearInterval(this._timer);
+            this._timer = null;
         }
     }
 }

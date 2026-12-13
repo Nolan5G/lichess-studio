@@ -30,18 +30,18 @@ export interface ILocalStorageWithJson {
 
 export class LocalStorageWithJson implements ILocalStorageWithJson
 {
-    private readonly storage: Pick<Storage, 'getItem' | 'setItem' | 'removeItem'>;
+    private readonly _storage: Pick<Storage, 'getItem' | 'setItem' | 'removeItem'>;
 
     constructor(storage: Pick<Storage, 'getItem' | 'setItem' | 'removeItem'> = window.localStorage)
     {
-        this.storage = storage;
+        this._storage = storage;
     }
 
     public get(key: string): string | null
     {
         try
         {
-            return this.storage.getItem(key);
+            return this._storage.getItem(key);
         }
         catch
         {
@@ -53,7 +53,7 @@ export class LocalStorageWithJson implements ILocalStorageWithJson
     {
         try
         {
-            this.storage.setItem(key, value);
+            this._storage.setItem(key, value);
         }
         catch
         {
@@ -65,7 +65,7 @@ export class LocalStorageWithJson implements ILocalStorageWithJson
     {
         try
         {
-            this.storage.removeItem(key);
+            this._storage.removeItem(key);
         }
         catch
         {

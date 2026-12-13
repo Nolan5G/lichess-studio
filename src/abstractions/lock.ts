@@ -7,15 +7,15 @@ export interface ILock {
 
 export class InProcessLock implements ILock
 {
-    #tails = new Map<string, Promise<void>>();
+    private readonly _tails = new Map<string, Promise<void>>();
 
     public request<T>(name: string, callback: () => Promise<T>): Promise<T>
     {
-        const previous = this.#tails.get(name) ?? Promise.resolve();
+        const previous = this._tails.get(name) ?? Promise.resolve();
 
         const run = previous.then(() => callback());
 
-        this.#tails.set(name, run.then(() => undefined, () => undefined));
+        this._tails.set(name, run.then(() => undefined, () => undefined));
 
         return run;
     }

@@ -41,49 +41,49 @@ const warn = (error: unknown): void => console.warn('[lichess-studio]', error);
 
 export class SafetyNetRuntime
 {
-    readonly #window: Window & typeof globalThis;
-    readonly #page: LichessStudyPage;
-    readonly #watcher: LichessWebSocketWatcher;
-    readonly #cleanups: Array<() => void> = [];
-    #stopped = false;
+    private readonly _window: Window & typeof globalThis;
+    private readonly _page: LichessStudyPage;
+    private readonly _watcher: LichessWebSocketWatcher;
+    private readonly _cleanups: Array<() => void> = [];
+    private _stopped = false;
 
     /**
      *  Set once setup has built it;  null until then (and forever, if setup failed or was stopped).
      */
-    #safetyNet: StudySafetyNet | null = null;
+    private _safetyNet: StudySafetyNet | null = null;
 
     /**
      *  Set once the page has a `<body>` to mount it in.
      */
-    #banner: StatusBanner | null = null;
+    private _banner: StatusBanner | null = null;
 
     /**
      *  Resolves when setup is complete.  Never rejects (failures are logged).
      */
-    readonly ready: Promise<void>;
+    public readonly ready: Promise<void>;
 
     constructor(window: Window & typeof globalThis = globalThis.window)
     {
-        this.#window = window;
+        this._window = window;
 
         // Every assumption about `window.lichess` lives in `lichess/study/webPageModels.ts`.
-        this.#page = new LichessStudyPage(window);
+        this._page = new LichessStudyPage(window);
 
         // 1.  Hook the socket SYNCHRONOUSLY, before anything async, so we cannot miss Lichess opening its connection.
         //     Events are buffered until step 2 is done.
 
-        this.#watcher = new LichessWebSocketWatcher({ webSocketClass: window.WebSocket, filter: isStudySocketUrl, onError: warn });
-        this.#watcher.install();
+        this._watcher = new LichessWebSocketWatcher({ webSocketClass: window.WebSocket, filter: isStudySocketUrl, onError: warn });
+        this._watcher.install();
 
-        this.ready = this.#setUp().catch(warn);
+        this.ready = this.setUp().catch(warn);
     }
 
-    stop(): void
+    public stop(): void
     {
-        this.#stopped = true;
-        this.#watcher.uninstall();
+        this._stopped = true;
+        this._watcher.uninstall();
 
-        for (const cleanup of this.#cleanups.splice(0))
+        for (const cleanup of this._cleanups.splice(0))
         {
             try
             {
@@ -100,15 +100,15 @@ export class SafetyNetRuntime
     //  Setup
     //------------------------------------------------------------------------------------------
 
-    async #setUp(): Promise<void>
+    private async setUp(): Promise<void>
     {
         const clock = new SystemClock();
-        const store = new LocalStorageWithJson(this.#window.localStorage);
+        const store = new LocalStorageWithJson(this._window.localStorage);
         const config = resolveConfig();
         const log = new UsageLog({ store });
         const tripwire = new Tripwire({ store, config, log });
         const pacer = new WsPacer({ config, tripwire, log });
-        const storage = new IndexedDB(this.#window.indexedDB, DATABASE_NAME);
+        const storage = new IndexedDB(this._window.indexedDB, DATABASE_NAME);
 
         const journal = new StudyEditJournal(storage);
         await journal.init();
@@ -116,13 +116,13 @@ export class SafetyNetRuntime
         const guard = new StudyEditGuard({
             journal,
             storage,
-            page: this.#page,
+            page: this._page,
             clock,
-            onChange: () => this.#render(),
+            onChange: () => this.render(),
         });
         await guard.init();
 
-        if (this.#stopped)
+        if (this._stopped)
         {
             return;
         }
@@ -132,29 +132,29 @@ export class SafetyNetRuntime
             guard,
             pacer,
             tripwire,
-            page: this.#page,
+            page: this._page,
             clock,
-            getOnline: () => this.#window.navigator.onLine,
+            getOnline: () => this._window.navigator.onLine,
         });
 
-        this.#safetyNet = safetyNet;
+        this._safetyNet = safetyNet;
 
         // 2.  Start delivering socket events (the buffered ones come first).
 
-        this.#watcher.start(safetyNet);
+        this._watcher.start(safetyNet);
 
-        this.#whenBodyExists(() => this.#mountBanner(safetyNet));
+        this.whenBodyExists(() => this.mountBanner(safetyNet));
 
-        const reloadHook = this.#page.hookReload(() => safetyNet.onStudyReload());
-        this.#cleanups.push(() => reloadHook.dispose());
+        const reloadHook = this._page.hookReload(() => safetyNet.onStudyReload());
+        this._cleanups.push(() => reloadHook.dispose());
 
         // For future sync code:  every HTTP request to Lichess must go through this gate.
 
-        const httpGate = new HttpGate({ config, tripwire, store, locks: this.#createLock(), log, clock });
+        const httpGate = new HttpGate({ config, tripwire, store, locks: this.createLock(), log, clock });
 
         // Handy in the DevTools console:  __lichessStudio.usage()
 
-        this.#publishConsoleHandle({
+        this.publishConsoleHandle({
             net: safetyNet,
             journal,
             guard,
@@ -168,16 +168,16 @@ export class SafetyNetRuntime
     /**
      *  Web Locks are shared across tabs;  the in-process fallback only covers this tab.
      */
-    #createLock(): ILock
+    private createLock(): ILock
     {
-        const locks = this.#window.navigator.locks;
+        const locks = this._window.navigator.locks;
 
         return locks ? new WebLock(locks) : new InProcessLock();
     }
 
-    #whenBodyExists(callback: () => void): void
+    private whenBodyExists(callback: () => void): void
     {
-        const document = this.#window.document;
+        const document = this._window.document;
 
         if (document.body)
         {
@@ -186,46 +186,46 @@ export class SafetyNetRuntime
         }
 
         document.addEventListener('DOMContentLoaded', callback, { once: true });
-        this.#cleanups.push(() => document.removeEventListener('DOMContentLoaded', callback));
+        this._cleanups.push(() => document.removeEventListener('DOMContentLoaded', callback));
     }
 
-    #mountBanner(safetyNet: StudySafetyNet): void
+    private mountBanner(safetyNet: StudySafetyNet): void
     {
-        if (this.#stopped)
+        if (this._stopped)
         {
             return;
         }
 
-        const banner = new StatusBanner(this.#window.document, (action) => { this.#onBannerAction(action).catch(warn); });
+        const banner = new StatusBanner(this._window.document, (action) => { this.onBannerAction(action).catch(warn); });
 
-        this.#banner = banner;
-        this.#cleanups.push(() => banner.destroy());
+        this._banner = banner;
+        this._cleanups.push(() => banner.destroy());
 
-        const timer = this.#window.setInterval(() => this.#onTick(safetyNet), TICK_MS);
-        this.#cleanups.push(() => this.#window.clearInterval(timer));
+        const timer = this._window.setInterval(() => this.onTick(safetyNet), TICK_MS);
+        this._cleanups.push(() => this._window.clearInterval(timer));
 
-        this.#render();
+        this.render();
     }
 
-    #publishConsoleHandle(handle: object): void
+    private publishConsoleHandle(handle: object): void
     {
-        Reflect.set(this.#window, CONSOLE_HANDLE, handle);
+        Reflect.set(this._window, CONSOLE_HANDLE, handle);
 
-        this.#cleanups.push(() => { Reflect.deleteProperty(this.#window, CONSOLE_HANDLE); });
+        this._cleanups.push(() => { Reflect.deleteProperty(this._window, CONSOLE_HANDLE); });
     }
 
     //------------------------------------------------------------------------------------------
     //  Event handlers
     //------------------------------------------------------------------------------------------
 
-    #onTick(safetyNet: StudySafetyNet): void
+    private onTick(safetyNet: StudySafetyNet): void
     {
-        safetyNet.tick().then(() => this.#render(), warn);
+        safetyNet.tick().then(() => this.render(), warn);
     }
 
-    async #onBannerAction(action: StatusAction): Promise<void>
+    private async onBannerAction(action: StatusAction): Promise<void>
     {
-        const safetyNet = this.#safetyNet;
+        const safetyNet = this._safetyNet;
 
         if (!safetyNet)
         {
@@ -239,13 +239,13 @@ export class SafetyNetRuntime
             case 'copyPgn':
                 if (rescue?.pgn)
                 {
-                    await this.#window.navigator.clipboard.writeText(rescue.pgn);
+                    await this._window.navigator.clipboard.writeText(rescue.pgn);
                 }
                 break;
             case 'downloadPgn':
                 if (rescue?.pgn)
                 {
-                    this.#download(`rescued-${rescue.chapterId}.pgn`, rescue.pgn);
+                    this.download(`rescued-${rescue.chapterId}.pgn`, rescue.pgn);
                 }
                 break;
             case 'dismiss':
@@ -259,30 +259,30 @@ export class SafetyNetRuntime
                 break;
         }
 
-        this.#render();
+        this.render();
     }
 
     //------------------------------------------------------------------------------------------
     //  Helpers
     //------------------------------------------------------------------------------------------
 
-    #render(): void
+    private render(): void
     {
-        if (this.#safetyNet && this.#banner)
+        if (this._safetyNet && this._banner)
         {
-            this.#banner.render(this.#safetyNet.status());
+            this._banner.render(this._safetyNet.status());
         }
     }
 
-    #download(fileName: string, text: string): void
+    private download(fileName: string, text: string): void
     {
         const url = URL.createObjectURL(new Blob([text], { type: 'application/x-chess-pgn' }));
 
-        const anchor = this.#window.document.createElement('a');
+        const anchor = this._window.document.createElement('a');
         anchor.href = url;
         anchor.download = fileName;
         anchor.click();
 
-        this.#window.setTimeout(() => URL.revokeObjectURL(url), 10_000);
+        this._window.setTimeout(() => URL.revokeObjectURL(url), 10_000);
     }
 }

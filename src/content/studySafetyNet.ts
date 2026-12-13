@@ -43,51 +43,51 @@ export interface StudySafetyNetOptions
 
 export class StudySafetyNet implements ILichessWebSocketHandlers
 {
-    readonly #journal: IStudyEditJournal;
-    readonly #guard: IStudyEditGuard;
-    readonly #pacer: IWsPacer;
-    readonly #tripwire: ITripwire;
-    readonly #clock: IClock;
-    readonly #getOnline: () => boolean;
-    readonly #page: IStudyPage;
-    #socket: { readyState: number; url: string | null } = { readyState: OPEN, url: null };
+    private readonly _journal: IStudyEditJournal;
+    private readonly _guard: IStudyEditGuard;
+    private readonly _pacer: IWsPacer;
+    private readonly _tripwire: ITripwire;
+    private readonly _clock: IClock;
+    private readonly _getOnline: () => boolean;
+    private readonly _page: IStudyPage;
+    private _socket: { readyState: number; url: string | null } = { readyState: OPEN, url: null };
 
     constructor({ journal, guard, pacer, tripwire, page, clock, getOnline = () => true }: StudySafetyNetOptions)
     {
-        this.#journal = journal;
-        this.#guard = guard;
-        this.#pacer = pacer;
-        this.#tripwire = tripwire;
-        this.#clock = clock;
-        this.#getOnline = getOnline;
-        this.#page = page;
+        this._journal = journal;
+        this._guard = guard;
+        this._pacer = pacer;
+        this._tripwire = tripwire;
+        this._clock = clock;
+        this._getOnline = getOnline;
+        this._page = page;
     }
 
     //------------------------------------------------------------------------------------------
     //  Socket events (ILichessWebSocketHandlers).
     //------------------------------------------------------------------------------------------
 
-    onOpen({ url }: WatchedLichessWebSocketOpen): void
+    public onOpen({ url }: WatchedLichessWebSocketOpen): void
     {
-        this.#socket = { readyState: OPEN, url };
+        this._socket = { readyState: OPEN, url };
 
         // We cannot know how long a socket we are seeing for the first time has been open.
         // Lichess sends its first message from inside its own "open" handler, so a socket first seen
         // already-open is almost always brand new.  Treating it as fresh is the conservative choice:
         // at worst it costs one stability wait.
 
-        this.#pacer.onOpen(this.#clock.now());
+        this._pacer.onOpen(this._clock.now());
     }
 
-    onClose({ code }: WatchedLichessWebSocketClose): void
+    public onClose({ code }: WatchedLichessWebSocketClose): void
     {
-        this.#socket = { ...this.#socket, readyState: CLOSED };
-        this.#pacer.onClose(this.#clock.now(), code);
+        this._socket = { ...this._socket, readyState: CLOSED };
+        this._pacer.onClose(this._clock.now(), code);
     }
 
-    onSend({ url, data, readyState }: WatchedLichessWebSocketSend): void
+    public onSend({ url, data, readyState }: WatchedLichessWebSocketSend): void
     {
-        this.#socket = { readyState, url };
+        this._socket = { readyState, url };
 
         // The literal ping is free for the server too.
 
@@ -96,20 +96,20 @@ export class StudySafetyNet implements ILichessWebSocketHandlers
             return;
         }
 
-        const now = this.#clock.now();
+        const now = this._clock.now();
 
-        this.#pacer.notePageSend(now);
+        this._pacer.notePageSend(now);
 
         const message = parseWebSocketMessage(data);
         const studyId = studyIdFromUrl(url);
 
         if (message && studyId)
         {
-            this.#journal.recordSent(message, { studyId, now, readyState });
+            this._journal.recordSent(message, { studyId, now, readyState });
         }
     }
 
-    onMessage({ url, data }: WatchedLichessWebSocketMessage): void
+    public onMessage({ url, data }: WatchedLichessWebSocketMessage): void
     {
         const message = parseWebSocketMessage(data);
         const studyId = studyIdFromUrl(url);
@@ -119,7 +119,7 @@ export class StudySafetyNet implements ILichessWebSocketHandlers
             return;
         }
 
-        const { signals } = this.#journal.recordIncoming(message, { studyId, sri: sriFromUrl(url), now: this.#clock.now() });
+        const { signals } = this._journal.recordIncoming(message, { studyId, sri: sriFromUrl(url), now: this._clock.now() });
 
         for (const signal of signals)
         {
@@ -134,11 +134,11 @@ export class StudySafetyNet implements ILichessWebSocketHandlers
                 ? (signal.data as { chapterId?: unknown }).chapterId
                 : undefined;
 
-            const chapterId = typeof fromServer === 'string' ? fromServer : this.#page.currentChapter()?.chapterId;
+            const chapterId = typeof fromServer === 'string' ? fromServer : this._page.currentChapter()?.chapterId;
 
             if (chapterId)
             {
-                this.#guard.capture({ studyId, chapterId, reason: 'server-reload', force: true });
+                this._guard.capture({ studyId, chapterId, reason: 'server-reload', force: true });
             }
         }
     }
@@ -150,51 +150,51 @@ export class StudySafetyNet implements ILichessWebSocketHandlers
     /**
      *  The page is about to apply a reload itself (second line of defense).
      */
-    onStudyReload(): void
+    public onStudyReload(): void
     {
-        const current = this.#page.currentChapter();
+        const current = this._page.currentChapter();
 
         if (current)
         {
-            this.#guard.capture({ ...current, reason: 'reload', force: true });
+            this._guard.capture({ ...current, reason: 'reload', force: true });
         }
     }
 
     /**
      *  Call every ~2 seconds.
      */
-    tick(): Promise<void>
+    public tick(): Promise<void>
     {
-        this.#guard.tick();
+        this._guard.tick();
 
-        return this.#journal.prune(this.#clock.now());
+        return this._journal.prune(this._clock.now());
     }
 
-    status(): Status
+    public status(): Status
     {
-        const current = this.#page.currentChapter();
+        const current = this._page.currentChapter();
 
         return computeStatus({
-            online: this.#getOnline(),
-            webSocketReadyState: this.#socket.readyState,
-            unconfirmed: this.#journal.unconfirmedCount(current ?? {}),
-            rescues: this.#guard.rescues(),
-            tripwire: this.#tripwire.status(this.#clock.now()),
+            online: this._getOnline(),
+            webSocketReadyState: this._socket.readyState,
+            unconfirmed: this._journal.unconfirmedCount(current ?? {}),
+            rescues: this._guard.rescues(),
+            tripwire: this._tripwire.status(this._clock.now()),
         });
     }
 
-    rescues(): RescueRecord[]
+    public rescues(): RescueRecord[]
     {
-        return this.#guard.rescues();
+        return this._guard.rescues();
     }
 
-    dismiss(key: string): void
+    public dismiss(key: string): void
     {
-        this.#guard.dismiss(key);
+        this._guard.dismiss(key);
     }
 
-    resume(): TripStatus
+    public resume(): TripStatus
     {
-        return this.#tripwire.resume(this.#clock.now());
+        return this._tripwire.resume(this._clock.now());
     }
 }

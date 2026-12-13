@@ -26,11 +26,11 @@ export interface IIndexedDB
 
 export class IndexedDB implements IIndexedDB
 {
-    readonly #db: Promise<IDBDatabase>;
+    private readonly _db: Promise<IDBDatabase>;
 
     constructor(factory: IDBFactory, name: string)
     {
-        this.#db = new Promise<IDBDatabase>((resolve, reject) =>
+        this._db = new Promise<IDBDatabase>((resolve, reject) =>
         {
            const request = factory.open(name, 1);
 
@@ -40,9 +40,9 @@ export class IndexedDB implements IIndexedDB
         });
     }
 
-    async #request<T>(mode: IDBTransactionMode, make: (s: IDBObjectStore) => IDBRequest<T>): Promise<T>
+    private async request<T>(mode: IDBTransactionMode, make: (s: IDBObjectStore) => IDBRequest<T>): Promise<T>
     {
-        const database = await this.#db;
+        const database = await this._db;
 
         return new Promise<T>((resolve, reject) =>
         {
@@ -55,28 +55,28 @@ export class IndexedDB implements IIndexedDB
         });
     }
 
-    async get(key: string): Promise<string | null>
+    public async get(key: string): Promise<string | null>
     {
-        const v: unknown = await this.#request('readonly', (storage) => storage.get(key));
+        const v: unknown = await this.request('readonly', (storage) => storage.get(key));
 
         return typeof v === 'string' ? v : null;
     }
 
-    async set(key: string, value: string): Promise<void>
+    public async set(key: string, value: string): Promise<void>
     {
-        await this.#request('readwrite', (storage) => storage.put(value, key));
+        await this.request('readwrite', (storage) => storage.put(value, key));
     }
 
-    async delete(key: string): Promise<void>
+    public async delete(key: string): Promise<void>
     {
-        await this.#request('readwrite', (storage) => storage.delete(key));
+        await this.request('readwrite', (storage) => storage.delete(key));
     }
 
-    async keys(prefix = ''): Promise<string[]>
+    public async keys(prefix = ''): Promise<string[]>
     {
         const keyRange = IDBKeyRange.bound(prefix, `${prefix}\uffff`);
 
-        const allKeys = await this.#request('readonly', (storage) => storage.getAllKeys(keyRange));
+        const allKeys = await this.request('readonly', (storage) => storage.getAllKeys(keyRange));
 
         return allKeys.map(String).sort();
     }

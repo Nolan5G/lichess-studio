@@ -31,31 +31,31 @@ interface Saved
 
 export class UsageLog implements IUsageRecorder
 {
-    #store: ILocalStorageWithJson;
-    #max: number;
-    counts: Record<string, number>;
-    events: UsageEvent[];
+    private readonly _store: ILocalStorageWithJson;
+    private readonly _max: number;
+    public counts: Record<string, number>;
+    public events: UsageEvent[];
 
     constructor({ store, maxEvents = 200 }: { store: ILocalStorageWithJson; maxEvents?: number })
     {
-        this.#store = store;
-        this.#max = maxEvents;
+        this._store = store;
+        this._max = maxEvents;
 
-        const saved = this.#store.readJson<Saved | null>(KEY, null);
+        const saved = this._store.readJson<Saved | null>(KEY, null);
 
         this.counts = saved?.counts ?? {};
         this.events = saved?.events ?? [];
     }
 
-    record(kind: string, now: number, detail: Record<string, unknown> = {}): void
+    public record(kind: string, now: number, detail: Record<string, unknown> = {}): void
     {
         this.counts[kind] = (this.counts[kind] ?? 0) + 1;
 
         this.events.push({ at: now, kind, ...detail });
 
-        if (this.events.length > this.#max)
+        if (this.events.length > this._max)
         {
-            this.events.splice(0, this.events.length - this.#max);
+            this.events.splice(0, this.events.length - this._max);
         }
 
         if (IMPORTANT.has(kind))
@@ -64,14 +64,14 @@ export class UsageLog implements IUsageRecorder
         }
     }
 
-    persist(): void
+    public persist(): void
     {
         const saved: Saved = { counts: this.counts, events: this.events };
 
-        this.#store.writeJson(KEY, saved);
+        this._store.writeJson(KEY, saved);
     }
 
-    summary(): { counts: Record<string, number>; recent: UsageEvent[] }
+    public summary(): { counts: Record<string, number>; recent: UsageEvent[] }
     {
         return { counts: { ...this.counts }, recent: this.events.slice(-20) };
     }

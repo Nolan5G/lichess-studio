@@ -21,10 +21,10 @@ export type BlockReason = 'stopped' | 'cooldown' | 'hourly-cap' | 'gap';
 
 export class GateBlockedError extends Error
 {
-    readonly reason: BlockReason;
+    public readonly reason: BlockReason;
 
     /** Epoch ms when it may work again, or null = needs a human (resume). */
-    readonly retryAt: number | null;
+    public readonly retryAt: number | null;
 
     constructor(reason: BlockReason, retryAt: number | null)
     {
@@ -37,7 +37,7 @@ export class GateBlockedError extends Error
 
 export class RateLimitedError extends Error
 {
-    readonly retryAt: number;
+    public readonly retryAt: number;
 
     constructor(retryAt: number)
     {
@@ -92,13 +92,13 @@ interface HttpState
 
 export class HttpGate
 {
-    #cfg: HttpLimits;
-    readonly #tripwire: ITripwire;
-    #store: ILocalStorageWithJson;
-    #locks: ILock;
-    #clock: IClock;
-    #random: () => number;
-    #log: IUsageRecorder | null;
+    private readonly _cfg: HttpLimits;
+    private readonly _tripwire: ITripwire;
+    private readonly _store: ILocalStorageWithJson;
+    private readonly _locks: ILock;
+    private readonly _clock: IClock;
+    private readonly _random: () => number;
+    private readonly _log: IUsageRecorder | null;
 
     constructor
     (
@@ -114,27 +114,27 @@ export class HttpGate
         }
     )
     {
-        this.#cfg = config.http;
-        this.#tripwire = tripwire;
-        this.#store = store;
-        this.#locks = locks;
-        this.#clock = clock;
-        this.#random = random;
-        this.#log = log;
+        this._cfg = config.http;
+        this._tripwire = tripwire;
+        this._store = store;
+        this._locks = locks;
+        this._clock = clock;
+        this._random = random;
+        this._log = log;
     }
 
-    #state(now: number): HttpState
+    private state(now: number): HttpState
     {
-        const s = this.#store.readJson<HttpState>(KEY, { recent: [], nextAt: 0 });
+        const s = this._store.readJson<HttpState>(KEY, { recent: [], nextAt: 0 });
 
         s.recent = s.recent.filter((ts) => now - ts < HOUR);
 
         return s;
     }
 
-    plan(now: number): Plan
+    public plan(now: number): Plan
     {
-        const t = this.#tripwire.status(now);
+        const t = this._tripwire.status(now);
 
         if (t.state === 'stopped')
         {
@@ -146,10 +146,10 @@ export class HttpGate
             return { action: 'blocked', reason: 'cooldown', retryAt: t.until };
         }
 
-        const s = this.#state(now);
+        const s = this.state(now);
         const oldest = s.recent[0];
 
-        if (s.recent.length >= this.#cfg.maxPerHour && oldest !== undefined)
+        if (s.recent.length >= this._cfg.maxPerHour && oldest !== undefined)
         {
             return { action: 'blocked', reason: 'hourly-cap', retryAt: oldest + HOUR };
         }
@@ -162,13 +162,13 @@ export class HttpGate
         return { action: 'go' };
     }
 
-    run<T extends HttpResponseLike>(fn: () => Promise<T>, { label = 'request' }: { label?: string } = {}): Promise<T>
+    public run<T extends HttpResponseLike>(fn: () => Promise<T>, { label = 'request' }: { label?: string } = {}): Promise<T>
     {
-        return this.#locks.request(LOCK, async () =>
+        return this._locks.request(LOCK, async () =>
         {
             for (let i = 0; ; i++) {
 
-                const now = this.#clock.now();
+                const now = this._clock.now();
                 const p = this.plan(now);
 
                 if (p.action === 'go')
@@ -178,39 +178,39 @@ export class HttpGate
 
                 if (p.action === 'blocked')
                 {
-                    this.#log?.record('blocked', now, { reason: p.reason });
+                    this._log?.record('blocked', now, { reason: p.reason });
                     throw new GateBlockedError(p.reason, p.retryAt);
                 }
 
-                if (p.waitMs > this.#cfg.maxInlineWaitMs || i >= 5)
+                if (p.waitMs > this._cfg.maxInlineWaitMs || i >= 5)
                 {
-                    this.#log?.record('blocked', now, { reason: 'wait-too-long' });
+                    this._log?.record('blocked', now, { reason: 'wait-too-long' });
                     throw new GateBlockedError('gap', now + p.waitMs);
                 }
 
-                await this.#clock.sleep(p.waitMs);
+                await this._clock.sleep(p.waitMs);
             }
 
-            const start = this.#clock.now();
+            const start = this._clock.now();
 
-            const s = this.#state(start);
+            const s = this.state(start);
             s.recent.push(start);
-            s.nextAt = start + this.#cfg.minGapMs / this.#tripwire.rateFactor(start) + jitterMs(this.#cfg, this.#random);
+            s.nextAt = start + this._cfg.minGapMs / this._tripwire.rateFactor(start) + jitterMs(this._cfg, this._random);
 
-            this.#store.writeJson(KEY, s);
+            this._store.writeJson(KEY, s);
 
-            this.#log?.record('http-request', start, { label });
+            this._log?.record('http-request', start, { label });
 
             const res = await fn();
 
             if (res.status === 429)
             {
-                const now = this.#clock.now();
+                const now = this._clock.now();
                 const retryAfterMs = parseRetryAfter(res.headers?.get('Retry-After'), now);
 
-                this.#log?.record('http-429', now, { label });
+                this._log?.record('http-429', now, { label });
 
-                const t = this.#tripwire.trip('http-429', now, { cooldownMs: retryAfterMs });
+                const t = this._tripwire.trip('http-429', now, { cooldownMs: retryAfterMs });
 
                 throw new RateLimitedError(t.until);
             }

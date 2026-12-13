@@ -14,12 +14,12 @@ export interface IClock
  */
 export class SystemClock implements IClock
 {
-    now(): number
+    public now(): number
     {
         return Date.now();
     }
 
-    sleep(ms: number): Promise<void>
+    public sleep(ms: number): Promise<void>
     {
         return new Promise<void>((resolve) => { globalThis.setTimeout(resolve, ms); });
     }
