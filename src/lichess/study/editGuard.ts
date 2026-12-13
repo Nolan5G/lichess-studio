@@ -21,6 +21,9 @@
 
 import type { IClock } from '../../abstractions/clock.ts'
 import type { IIndexedDB } from '../../browser/indexedDB.ts'
+import { JsonRecordStore } from '../../browser/jsonRecordStore.ts'
+import { isDictionary } from '../../common/dictionary.ts'
+import { isStudyEditStatus } from './editJournal.ts'
 import type { IStudyEditJournal, StudyEditStatus } from './editJournal.ts'
 import type { IStudyPage, StudyChapterRef, StudyChapterSnapshot } from './webPageModels.ts'
 
@@ -49,6 +52,37 @@ export interface RescueRecord
     pgn: string | null;
     treeJson: string | null;
     snapshotError: string | null;
+}
+
+const CAPTURE_REASONS: ReadonlySet<string> = new Set<CaptureReason>(['at-risk', 'server-reload', 'reload']);
+
+const isStringOrNull = (value: unknown): boolean => value === null || typeof value === 'string';
+
+function isRescueEdit(value: unknown): value is RescueEdit
+{
+    return isDictionary(value)
+        && typeof value.seq === 'number'
+        && typeof value.label === 'string'
+        && isStudyEditStatus(value.status)
+        && typeof value.sentAt === 'number';
+}
+
+/**
+ *  Determines whether a value read back from storage is a well-formed rescue record.
+ */
+export function isRescueRecord(value: unknown): value is RescueRecord
+{
+    return isDictionary(value)
+        && typeof value.key === 'string'
+        && typeof value.studyId === 'string'
+        && typeof value.chapterId === 'string'
+        && typeof value.reason === 'string' && CAPTURE_REASONS.has(value.reason)
+        && typeof value.takenAt === 'number'
+        && typeof value.coversSeq === 'number'
+        && Array.isArray(value.edits) && value.edits.every(isRescueEdit)
+        && isStringOrNull(value.pgn)
+        && isStringOrNull(value.treeJson)
+        && isStringOrNull(value.snapshotError);
 }
 
 export interface CaptureRequest extends StudyChapterRef
@@ -103,23 +137,20 @@ export interface StudyEditGuardOptions
     onChange?: () => void;
 }
 
-const KEY_PREFIX = 'rescue:';
-
 export class StudyEditGuard implements IStudyEditGuard
 {
     private readonly _journal: IStudyEditJournal;
-    private readonly _storage: IIndexedDB;
+    private readonly _store: JsonRecordStore<RescueRecord>;
     private readonly _page: IStudyPage;
     private readonly _clock: IClock;
     private readonly _config: EditGuardConfig;
     private readonly _onChange: () => void;
     private readonly _rescues = new Map<string, RescueRecord>();
-    private readonly _writes = new Set<Promise<void>>();
 
     constructor({ journal, storage, page, clock, config = {}, onChange = () => {} }: StudyEditGuardOptions)
     {
         this._journal = journal;
-        this._storage = storage;
+        this._store = new JsonRecordStore({ storage, prefix: 'rescue:', isRecord: isRescueRecord });
         this._page = page;
         this._clock = clock;
         this._onChange = onChange;
@@ -128,41 +159,20 @@ export class StudyEditGuard implements IStudyEditGuard
 
     public async init(): Promise<void>
     {
-        for (const key of await this._storage.keys(KEY_PREFIX))
+        for (const record of await this._store.loadAll())
         {
-            const rawValue = await this._storage.get(key);
-
-            if (!rawValue)
-            {
-                continue;
-            }
-
-            try
-            {
-                const record = JSON.parse(rawValue) as RescueRecord;
-
-                this._rescues.set(record.key, record);
-            }
-            catch
-            {
-                // Skip a corrupt record.
-            }
+            this._rescues.set(record.key, record);
         }
     }
 
     private persist(record: RescueRecord): void
     {
-        const p: Promise<void> = this._storage
-            .set(`${KEY_PREFIX}${record.key}`, JSON.stringify(record))
-            .catch(() => {})
-            .finally(() => { this._writes.delete(p); });
-
-        this._writes.add(p);
+        this._store.save(record.key, record);
     }
 
     public async flush(): Promise<void>
     {
-        await Promise.all([...this._writes]);
+        await this._store.flush();
     }
 
     /**
@@ -291,7 +301,7 @@ export class StudyEditGuard implements IStudyEditGuard
             return;
         }
 
-        this._storage.delete(`${KEY_PREFIX}${key}`).catch(() => {});
+        void this._store.delete(key);
         this._onChange();
     }
 

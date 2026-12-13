@@ -146,9 +146,9 @@ test('usage log records requests and 429s, and persists the important events', a
   await gate.run(async () => okResponse(), { label: 'fetch-pgn' });
   await clock.advance(2_000);
   await assert.rejects(gate.run(async () => tooMany('90')), RateLimitedError);
-  assert.equal(log.counts['http-request'], 2);
-  assert.equal(log.counts['http-429'], 1);
-  assert.equal(new UsageLog({ store }).counts['http-429'], 1);
+  assert.equal(log.summary().counts['http-request'], 2);
+  assert.equal(log.summary().counts['http-429'], 1);
+  assert.equal(new UsageLog({ store }).summary().counts['http-429'], 1);
 });
 
 test('Retry-After parsing: seconds, HTTP date, junk, and a one-hour clamp', () => {

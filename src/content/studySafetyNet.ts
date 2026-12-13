@@ -10,6 +10,7 @@
 
 import type { IClock } from '../abstractions/clock.ts';
 import { parseWebSocketMessage } from '../browser/webSocketMessage.ts';
+import { WebSocketReadyState } from '../browser/webSocketReadyState.ts';
 import type { IStudyEditGuard, RescueRecord } from '../lichess/study/editGuard.ts';
 import type { IStudyEditJournal } from '../lichess/study/editJournal.ts';
 import { sriFromUrl, studyIdFromUrl } from '../lichess/study/editProtocol.ts';
@@ -26,8 +27,6 @@ import type {
     WatchedLichessWebSocketOpen,
     WatchedLichessWebSocketSend,
 } from './webSocketWatcher.ts';
-
-const OPEN = 1;
 const CLOSED = 3;
 
 export interface StudySafetyNetOptions
@@ -50,7 +49,7 @@ export class StudySafetyNet implements ILichessWebSocketHandlers
     private readonly _clock: IClock;
     private readonly _getOnline: () => boolean;
     private readonly _page: IStudyPage;
-    private _socket: { readyState: number; url: string | null } = { readyState: OPEN, url: null };
+    private _socket: { readyState: number; url: string | null } = { readyState: WebSocketReadyState.Open, url: null };
 
     constructor({ journal, guard, pacer, tripwire, page, clock, getOnline = () => true }: StudySafetyNetOptions)
     {
@@ -69,7 +68,7 @@ export class StudySafetyNet implements ILichessWebSocketHandlers
 
     public onOpen({ url }: WatchedLichessWebSocketOpen): void
     {
-        this._socket = { readyState: OPEN, url };
+        this._socket = { readyState: WebSocketReadyState.Open, url };
 
         // We cannot know how long a socket we are seeing for the first time has been open.
         // Lichess sends its first message from inside its own "open" handler, so a socket first seen

@@ -4,6 +4,7 @@
 //
 
 import type { IDisposable } from '../abstractions/disposable.ts';
+import { WebSocketReadyState } from '../browser/webSocketReadyState.ts';
 
 export interface WatchedLichessWebSocketSend
 {
@@ -52,11 +53,6 @@ type LichessWebSocketEvent =
     | { kind: 'close'; e: WatchedLichessWebSocketClose };
 
 const MAX_BUFFER_SIZE = 500;
-
-/**
- *  `WebSocket.OPEN`, spelled out so this file does not depend on the global WebSocket.
- */
-const OPEN = 1;
 
 export interface ILichessWebSocketWatcher extends IDisposable
 {
@@ -175,7 +171,7 @@ export class LichessWebSocketWatcher implements ILichessWebSocketWatcher
 
         socket.addEventListener('close', (event: CloseEvent) => this.deliver({ kind: 'close', e: { url: socket.url, code: event.code } }));
 
-        if(socket.readyState === OPEN)
+        if (socket.readyState === WebSocketReadyState.Open)
         {
             this.deliver({ kind: 'open', e: { url: socket.url, alreadyOpen: true } });
         }

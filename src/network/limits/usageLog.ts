@@ -10,22 +10,33 @@
 //
 
 import type { ILocalStorageWithJson } from '../../browser/localStorage.ts';
-import type { IUsageRecorder } from '../../abstractions/usageRecorder.ts';
+import type { IUsageRecorder, UsageKind } from '../../abstractions/usageRecorder.ts';
 
 const KEY = 'lsn:usage:v1';
 
-const IMPORTANT = new Set(['trip', 'http-429', 'ws-1008', 'blocked']);
+/**
+ *  Kinds which are saved at once;  the rest wait for the next `persist()`.
+ */
+const IMPORTANT: ReadonlySet<UsageKind> = new Set<UsageKind>(['trip', 'http-429', 'ws-1008', 'blocked']);
+
+export type UsageCounts = Partial<Record<UsageKind, number>>;
 
 export interface UsageEvent
 {
     at: number;
-    kind: string;
+    kind: UsageKind;
     [detail: string]: unknown
+}
+
+export interface UsageSummary
+{
+    counts: UsageCounts;
+    recent: UsageEvent[];
 }
 
 interface Saved
 {
-    counts: Record<string, number>;
+    counts: UsageCounts;
     events: UsageEvent[]
 }
 
@@ -33,8 +44,8 @@ export class UsageLog implements IUsageRecorder
 {
     private readonly _store: ILocalStorageWithJson;
     private readonly _max: number;
-    public counts: Record<string, number>;
-    public events: UsageEvent[];
+    private readonly _counts: UsageCounts;
+    private readonly _events: UsageEvent[];
 
     constructor({ store, maxEvents = 200 }: { store: ILocalStorageWithJson; maxEvents?: number })
     {
@@ -43,19 +54,19 @@ export class UsageLog implements IUsageRecorder
 
         const saved = this._store.readJson<Saved | null>(KEY, null);
 
-        this.counts = saved?.counts ?? {};
-        this.events = saved?.events ?? [];
+        this._counts = saved?.counts ?? {};
+        this._events = saved?.events ?? [];
     }
 
-    public record(kind: string, now: number, detail: Record<string, unknown> = {}): void
+    public record(kind: UsageKind, now: number, detail: Record<string, unknown> = {}): void
     {
-        this.counts[kind] = (this.counts[kind] ?? 0) + 1;
+        this._counts[kind] = (this._counts[kind] ?? 0) + 1;
 
-        this.events.push({ at: now, kind, ...detail });
+        this._events.push({ at: now, kind, ...detail });
 
-        if (this.events.length > this._max)
+        if (this._events.length > this._max)
         {
-            this.events.splice(0, this.events.length - this._max);
+            this._events.splice(0, this._events.length - this._max);
         }
 
         if (IMPORTANT.has(kind))
@@ -66,13 +77,16 @@ export class UsageLog implements IUsageRecorder
 
     public persist(): void
     {
-        const saved: Saved = { counts: this.counts, events: this.events };
+        const saved: Saved = { counts: this._counts, events: this._events };
 
         this._store.writeJson(KEY, saved);
     }
 
-    public summary(): { counts: Record<string, number>; recent: UsageEvent[] }
+    /**
+     *  A copy of the counts and the 20 most recent events.
+     */
+    public summary(): UsageSummary
     {
-        return { counts: { ...this.counts }, recent: this.events.slice(-20) };
+        return { counts: { ...this._counts }, recent: this._events.slice(-20) };
     }
 }
